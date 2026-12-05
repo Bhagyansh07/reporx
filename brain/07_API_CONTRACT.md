@@ -21,6 +21,8 @@ Base: `/api`. Auth: `Authorization: Bearer <supabase_jwt>` in production, or a l
 | Audit | `GET /runs/{id}/audit`, `POST /runs/{id}/audit/verify`, `POST /runs/{id}/audit/tamper`, `POST /runs/{id}/fork` |
 | Tenant | `GET /tenants/current`, `GET/POST /tenants/current/members`, `GET /admin/tenants` |
 
+Provider `status` ∈ `live | configured | mock | down | unconfigured`. `configured` means an operator set the endpoint but no probe has verified it; `mock` is a simulated demo provider; `unconfigured` means no key or endpoint. A local Ollama endpoint is real even in demo mode and is never labelled `simulated`.
+
 ## 2. Error format
 
 ```json

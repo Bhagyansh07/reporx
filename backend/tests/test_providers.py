@@ -44,6 +44,7 @@ def _make_client(
     os.environ["GEMINI_API_KEY"] = ""
     os.environ["GROQ_API_KEY"] = ""
     os.environ["OPENROUTER_API_KEY"] = ""
+    os.environ["OLLAMA_BASE_URL"] = ""
     os.environ["GITHUB_TOKEN"] = ""
     os.environ["RESEND_API_KEY"] = ""
     os.environ["VERCEL_TOKEN"] = ""
@@ -155,6 +156,29 @@ def test_providers_keyless_works_without_keys() -> None:
             ).status_code
             == 422
         )
+
+
+def test_ollama_is_only_live_once_configured_and_probed() -> None:
+    user = uuid.uuid4()
+    with _make_client(database_url="") as client:
+        headers = _auth(user, "providers-ollama@example.test")
+
+        body = client.get("/api/providers", headers=headers).json()
+        ollama = next(item for item in body if item["name"] == "ollama")
+        assert ollama["status"] == "unconfigured"
+        assert ollama["key_ref"] is None
+        assert ollama["simulated"] is True
+
+        # An explicit endpoint is real even in demo mode, but it stays
+        # "configured" until a probe succeeds; it is never labelled simulated.
+        os.environ["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
+        clear_settings_cache()
+        reset_breaker()
+        body = client.get("/api/providers", headers=headers).json()
+        ollama = next(item for item in body if item["name"] == "ollama")
+        assert ollama["status"] == "configured"
+        assert ollama["key_ref"] == "local://ollama"
+        assert ollama["simulated"] is False
 
 
 @pytest.mark.skipif(not TEST_DB, reason="needs REPORX_TEST_DATABASE_URL")

@@ -299,7 +299,7 @@ export interface Provider {
   key_ref: string | null;
   has_key: boolean;
   key_last4: string | null;
-  status: 'live' | 'mock' | 'down' | 'unconfigured';
+  status: 'live' | 'configured' | 'mock' | 'down' | 'unconfigured';
   fallback: string | null;
   latency_ms: number | null;
   last_call_at: string | null;

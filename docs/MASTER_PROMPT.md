@@ -239,7 +239,7 @@ The token is an HS256 JWT with a 12h default TTL, stable per `client_id`.
 | POST | `/apis/{name}/kill` | force fallback |
 | POST | `/apis/{name}/restore` | restore |
 
-`Provider`: `{ name, kind: "llm"|"service", models[], key_ref: "vault://...", has_key, status: "live"|"mock"|"down"|"unconfigured", fallback, latency_ms, last_call_at, quota_used, quota_limit }`
+`Provider`: `{ name, kind: "llm"|"service", models[], key_ref: "vault://...", has_key, status: "live"|"configured"|"mock"|"down"|"unconfigured", fallback, latency_ms, last_call_at, quota_used, quota_limit }`
 
 ### 5.2 Projects and imports
 

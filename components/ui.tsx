@@ -208,6 +208,7 @@ export function toneForStatus(status: string): Tone {
     case 'running':
     case 'blocked':
     case 'queued':
+    case 'configured':
     case 'mock':
     case 'warn':
     case 'medium':

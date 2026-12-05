@@ -140,10 +140,14 @@ GitHub Actions builds the all-in-one image, starts it with Postgres, runs
 migrations and smokes health, the UI at `/`, demo sign-in, a full run, the audit
 chain, history and `meta/config`.
 
-Not verified here because the keys/services are absent: live Supabase/JWKS,
-live cloud LLM providers, Ollama reachability on a host that has it, Render
-deploy, Turnstile, WAF/Access, and R2 persistence. A local Docker run is also
-unverified; CI runs the Linux image. The UI reports those as *configured but
-unverified* rather than claiming protection.
+Verified locally: Ollama 0.40.21 with `qwen2.5:0.5b` answered a live
+`/api/analyze` (`mode: live`, ~1s) and `/api/providers/ollama/test` returned
+`Reachable`; the provider list reports `configured`, not a claim of liveness.
+
+Not verified here because the keys/services are absent or external: live
+Supabase/JWKS, live cloud LLM providers, Render deploy, Ollama from inside
+Docker or Render, Turnstile, WAF/Access, and R2 persistence. A local Docker run
+is also unverified; CI runs the Linux image. The UI reports those as *configured
+but unverified* rather than claiming protection.
 
 See `brain/` for the decision log, API contract, security model and task board.

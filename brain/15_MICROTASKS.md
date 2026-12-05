@@ -153,7 +153,7 @@ Status: ðŸŸ¢ LIVE. Every piece of work exists here first. One task = one sit
 - [x] T-113 Root image built and run end to end in CI (Postgres + migrations, UI at `/`, demo auth, project, run, audit, history) — local Docker still unavailable
 - [x] T-116 Honest LLM status: `ollama_configured` needs an explicit `OLLAMA_BASE_URL`; provider list and UI badge no longer claim a live model from the localhost default
 - [ ] T-114 Deploy via Render Blueprint and run `scripts/demo_check` against the public URL
-- [ ] T-115 Verify with real keys when available: Supabase/JWKS, Ollama/cloud LLM, Turnstile, R2, edge evidence
+- [~] T-115 Verify with real keys when available: local Ollama probe + live `/api/analyze` done (`qwen2.5:0.5b`, `configured`/`Reachable`); still open: Supabase/JWKS, cloud LLM, Turnstile, R2, edge evidence, Ollama inside Docker/Render
 
 ## Archive
 

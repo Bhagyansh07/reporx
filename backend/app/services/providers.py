@@ -1,10 +1,11 @@
 """Provider registry, API mesh, usage ledger and the LLM router.
 
 Everything works keyless. Without a key a provider reports `mock`/`unconfigured`
-and health checks are clearly labelled simulated. Key material is encrypted
-with `PROVIDER_KEY_SECRET` and never returned; only `key_last4` leaves the
-database. Live probes run only when demo mode is off (brain/10_SECURITY.md,
-brain/05_DATA_SOURCES.md).
+and health checks are clearly labelled simulated. A local Ollama endpoint that
+the operator configured is real even in demo mode, so it reports `configured`
+until a probe succeeds. Key material is encrypted with `PROVIDER_KEY_SECRET` and
+never returned; only `key_last4` leaves the database. Cloud probes run only when
+demo mode is off (brain/10_SECURITY.md, brain/05_DATA_SOURCES.md).
 """
 
 from __future__ import annotations
@@ -225,7 +226,9 @@ def _llm_status(spec: LlmSpec, row: ProviderKey | None, *, now: float) -> str:
     if spec.name == "ollama":
         if not settings.ollama_configured:
             return "unconfigured"
-        return "mock" if settings.demo_mode else "live"
+        # Demo mode keeps cloud providers labelled "mock", but a local endpoint
+        # is real; "configured" means set but not yet probed.
+        return "configured" if settings.demo_mode else "live"
     if row is not None and row.status == "error":
         return "down"
     if row is None or row.status != "active":
@@ -295,7 +298,8 @@ async def list_providers(
                 "last_call_at": provider_usage.get("last_call_at"),
                 "quota_used": int(provider_usage.get("calls", 0)),
                 "quota_limit": None,
-                "simulated": settings.demo_mode,
+                "simulated": settings.demo_mode
+                and not (spec.name == "ollama" and settings.ollama_configured),
             }
         )
     return providers
@@ -422,7 +426,8 @@ async def test_provider(
         }
 
     key, key_note = await _resolve_key(session, tenant_id=tenant_id, spec=spec)
-    if settings.demo_mode:
+    local_ollama = spec.name == "ollama" and settings.ollama_configured
+    if settings.demo_mode and not local_ollama:
         breaker.record_success(spec.name)
         note = key_note or "Demo mode: simulated health check; no external call made."
         if spec.name != "ollama" and key is None and not key_note:

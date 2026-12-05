@@ -17,9 +17,10 @@ Newest first. One entry per finished task or meaningful decision. Keep entries s
 - Added: CD `container` job pulls the built image, starts it with Postgres, and smokes health, the served UI, demo sign-in, tenant bootstrap, project creation, a full run (`passed`, 12/12, proof 100), audit chain (51 events), run history and `meta/config`
 - Fixed: `sqlalchemy[asyncio]` in `requirements.txt`; the Linux image previously crashed with `ModuleNotFoundError: greenlet`, so migrations and the API could not start
 - Fixed: `ollama_configured` is true only when `OLLAMA_BASE_URL` is set explicitly; the localhost dev default is no longer presented as a configured model
-- Fixed: the provider list reports Ollama as `unconfigured` without an explicit endpoint, and the integrations header shows a live badge only when a provider is actually `live`, not merely because live attempts are enabled
+- Fixed: the provider list reports Ollama as `unconfigured` without an explicit endpoint and `configured` (unprobed) with one, and the integrations header shows a live badge only when a provider is actually `live`, not merely because live attempts are enabled. A configured local Ollama endpoint is never labelled simulated, and the demo-mode Test button probes it for real.
 - Changed: README verification status now records the CI image + runtime smoke as verified; Render deploy and real provider keys remain unverified
-- Verified: GitHub Actions run `47499224353` — image build, container start, migrations, UI at `/`, demo flow and audit all green
+- Verified: GitHub Actions runs `47546884722` (main) and `47546888881` (tag) — image build, container start, migrations, UI at `/`, demo flow and audit all green; earlier `47499224353` proved the greenlet fix
+- Verified locally: Ollama 0.40.21 with `qwen2.5:0.5b` answered `/api/analyze` as `mode: live` in ~1s; `/api/providers/ollama/test` returned `Reachable` with `simulated: false`
 
 ## 2026-12-05 — v0.15.0 (usable product: UI, demo auth, one-URL deploy, Ollama)
 

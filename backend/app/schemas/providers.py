@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
 ProviderKind = Literal["llm", "service"]
-ProviderStatus = Literal["live", "mock", "down", "unconfigured"]
+ProviderStatus = Literal["live", "configured", "mock", "down", "unconfigured"]
 UsagePeriod = Literal["24h", "7d", "30d", "all"]
 
 
