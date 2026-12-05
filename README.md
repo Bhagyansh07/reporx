@@ -134,12 +134,16 @@ Secrets are read server-side and never returned by the API or written to logs.
 
 ## Honest status
 
-Verified in this repo: the keyless test suite, the DB-backed suite, static UI
-export, API shapes, audit hash chain, proof scoring, and the zero-key demo.
+Verified in this repo and CI: the keyless test suite, the DB-backed suite, static
+UI export, API shapes, audit hash chain, proof scoring, and the zero-key demo.
+GitHub Actions builds the all-in-one image, starts it with Postgres, runs
+migrations and smokes health, the UI at `/`, demo sign-in, a full run, the audit
+chain, history and `meta/config`.
 
 Not verified here because the keys/services are absent: live Supabase/JWKS,
-live LLM providers, Render deploy, Turnstile, WAF/Access, R2 persistence, and
-container builds on a machine without Docker. The UI reports those as
-*configured but unverified* rather than claiming protection.
+live cloud LLM providers, Ollama reachability on a host that has it, Render
+deploy, Turnstile, WAF/Access, and R2 persistence. A local Docker run is also
+unverified; CI runs the Linux image. The UI reports those as *configured but
+unverified* rather than claiming protection.
 
 See `brain/` for the decision log, API contract, security model and task board.

@@ -223,7 +223,7 @@ def _llm_status(spec: LlmSpec, row: ProviderKey | None, *, now: float) -> str:
     if breaker.is_open(spec.name, now=now):
         return "down"
     if spec.name == "ollama":
-        if not settings.ollama_base_url:
+        if not settings.ollama_configured:
             return "unconfigured"
         return "mock" if settings.demo_mode else "live"
     if row is not None and row.status == "error":
@@ -275,7 +275,7 @@ async def list_providers(
         row = key_rows.get(spec.name)
         has_key = bool(row is not None and row.status == "active")
         key_ref: str | None = None
-        if spec.name == "ollama" and settings.ollama_base_url:
+        if spec.name == "ollama" and settings.ollama_configured:
             key_ref = "local://ollama"
         elif has_key:
             key_ref = f"vault://providers/{spec.name}"

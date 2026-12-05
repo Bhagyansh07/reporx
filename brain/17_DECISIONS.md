@@ -136,6 +136,20 @@ Status: 🟢 ACTIVE. Any decision that changes architecture, scope, or a rule go
 - Consequences: When keys arrive, wiring the gateway/R2 changes call sites, not contracts. The UI badge can show `demo-bypass`/`off` without pretending production is protected.
 - Rejected: trusting `CF-Access-Authenticated-User-Email` without a server-side check; silently disabling Turnstile when the secret is missing; claiming WAF/cache rules from process env.
 
+### D-038 — The built image is verified at runtime in CI, not just built
+- Date: 2026-12-05
+- Context: Docker is unavailable on the build machine, so a Dockerfile that builds proves little. The first CI container run found a missing `greenlet`, which would have crashed migrations and the API on every Linux host.
+- Decision: `.github/workflows/cd.yml` builds the all-in-one image, then a `container` job starts that exact image against a Postgres 16 service and exercises health, the served UI, demo sign-in, tenant bootstrap, project creation, a full run, the audit chain, run history and `meta/config`. The deploy job depends on that smoke, not only on the build.
+- Consequences: a broken image blocks the pipeline before Render. The smoke uses the real entrypoint, so migrations are covered. It runs on `--network host`, which is Linux-only; local Docker and Render runtime remain separately unverified until a machine or account is available.
+- Rejected: trusting a green build; running only `docker build` with no container start.
+
+### D-039 — "Ollama configured" means an operator set the endpoint
+- Date: 2026-12-05
+- Context: `OLLAMA_BASE_URL` needs a default so `run_dev.py` can reach a local model, but the same default made `/meta/config` and the provider list report a model that might not exist. The UI then showed "ollama llama3.2:3b" on a host with no Ollama.
+- Decision: `Settings.ollama_configured` is true only when `ollama_base_url` is explicitly present in the environment or `.env`. The router still attempts the localhost default, but status surfaces report `unconfigured` until an operator sets it, and the integrations header shows a live badge only when a provider's status is actually `live`.
+- Consequences: a local model works out of the box while the UI stays honest. Compose and Render set the variable explicitly when they mean it. A provider test remains the way to verify reachability and the model list.
+- Rejected: claiming a reachable model from a default URL; probing Ollama on every `/meta/config` request.
+
 ### D-034 — One all-in-one image and URL for self-host and public deploy
 - Date: 2026-12-05
 - Context: The product has to be usable by anyone on their own machine and reachable at a public URL without asking them to run two servers or buy hosting. Render's free web service and a laptop both favor one process.

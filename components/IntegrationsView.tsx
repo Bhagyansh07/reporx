@@ -41,6 +41,7 @@ export default function IntegrationsView() {
 
   const llmProviders = providers.filter((provider) => provider.kind === 'llm');
   const serviceProviders = providers.filter((provider) => provider.kind !== 'llm');
+  const liveLlm = llmProviders.filter((provider) => provider.status === 'live');
   const canManage = mode === 'db';
 
   return (
@@ -51,8 +52,9 @@ export default function IntegrationsView() {
         description="Ollama is the default self-host model. Cloud keys are optional. Every fallback is visible, and a missing key never fakes a live call."
         aside={
           <div className="head-badges">
-            <Badge tone={meta?.llm.live ? 'good' : 'warn'}>
+            <Badge tone={liveLlm.length > 0 ? 'good' : 'muted'}>
               llm {meta?.llm.mode ?? '…'}
+              {liveLlm.length === 0 ? ' · no live provider' : ''}
             </Badge>
             <Badge tone={meta?.llm.ollama_configured ? 'good' : 'muted'}>
               ollama {meta?.llm.ollama_configured ? meta.llm.ollama_model : 'off'}
@@ -75,14 +77,20 @@ export default function IntegrationsView() {
             </p>
             <p className="dim">
               {meta?.llm.ollama_configured
-                ? 'Local endpoint reachable over OLLAMA_BASE_URL.'
+                ? 'Endpoint configured via OLLAMA_BASE_URL. Run a provider test below to verify it.'
                 : 'Start Ollama and set OLLAMA_BASE_URL to use a local model.'}
             </p>
           </div>
           <div className="llm-card">
             <p className="kicker">Live calls</p>
-            <p className="big-inline">{meta?.llm.live ? 'enabled' : 'disabled'}</p>
-            <p className="dim">When off, every analysis stays deterministic and labelled.</p>
+            <p className="big-inline">
+              {meta?.llm.live ? (liveLlm.length > 0 ? 'enabled' : 'no live provider') : 'disabled'}
+            </p>
+            <p className="dim">
+              {liveLlm.length > 0
+                ? 'At least one provider is configured; every call still labels its source.'
+                : 'Template output stays deterministic and labelled until a provider responds.'}
+            </p>
           </div>
         </div>
 

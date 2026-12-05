@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     # --- identity -------------------------------------------------------
     app_name: str = "RepoRx API"
-    app_version: str = "0.15.0"
+    app_version: str = "0.15.1"
     app_env: str = "local"
     demo_mode: bool = True
     api_prefix: str = "/api"
@@ -98,6 +98,16 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 60.0
     llm_max_tokens: int = 1400
     ollama_model: str = "llama3.2:3b"
+
+    @property
+    def ollama_configured(self) -> bool:
+        """True only when an operator set `OLLAMA_BASE_URL` explicitly.
+
+        The field has a localhost default so `run_dev.py` can use a local model,
+        but the UI must not present that default as a configured deployment.
+        """
+
+        return bool(self.ollama_base_url) and "ollama_base_url" in self.model_fields_set
 
     # --- real sandbox (Milestone 10) ------------------------------------
     # auto | docker | wandbox | piston | none

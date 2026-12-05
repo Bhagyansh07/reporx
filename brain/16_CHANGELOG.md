@@ -12,6 +12,15 @@ Newest first. One entry per finished task or meaningful decision. Keep entries s
 - Removed: ...
 ```
 
+## 2026-12-05 — v0.15.1 (CI runs the real image; honest LLM status)
+
+- Added: CD `container` job pulls the built image, starts it with Postgres, and smokes health, the served UI, demo sign-in, tenant bootstrap, project creation, a full run (`passed`, 12/12, proof 100), audit chain (51 events), run history and `meta/config`
+- Fixed: `sqlalchemy[asyncio]` in `requirements.txt`; the Linux image previously crashed with `ModuleNotFoundError: greenlet`, so migrations and the API could not start
+- Fixed: `ollama_configured` is true only when `OLLAMA_BASE_URL` is set explicitly; the localhost dev default is no longer presented as a configured model
+- Fixed: the provider list reports Ollama as `unconfigured` without an explicit endpoint, and the integrations header shows a live badge only when a provider is actually `live`, not merely because live attempts are enabled
+- Changed: README verification status now records the CI image + runtime smoke as verified; Render deploy and real provider keys remain unverified
+- Verified: GitHub Actions run `47499224353` — image build, container start, migrations, UI at `/`, demo flow and audit all green
+
 ## 2026-12-05 — v0.15.0 (usable product: UI, demo auth, one-URL deploy, Ollama)
 
 - Added: `POST /api/auth/demo-token` + `GET /api/auth/me` (`app/api/routes/auth.py`, `app/schemas/auth.py`); stable per-`client_id` uuid5 identity, real membership when a DB exists, 12h local HS256 token, `403` when `DEMO_MODE=false`

@@ -52,7 +52,7 @@ async def meta_config() -> dict[str, object]:
             "gemini": bool(settings.gemini_api_key),
             "groq": bool(settings.groq_api_key),
             "openrouter": bool(settings.openrouter_api_key),
-            "ollama": bool(settings.ollama_base_url),
+            "ollama": settings.ollama_configured,
             "github": bool(settings.github_token),
         },
         "limits": {
@@ -65,7 +65,7 @@ async def meta_config() -> dict[str, object]:
         "llm": {
             "mode": settings.llm_mode,
             "live": settings.llm_live,
-            "ollama_configured": bool(settings.ollama_base_url),
+            "ollama_configured": settings.ollama_configured,
             "ollama_model": settings.ollama_model,
         },
         "api_slots": API_SLOTS,

@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.config import clear_settings_cache, get_settings
+from app.core.config import Settings, clear_settings_cache, get_settings
 from app.core.security import mint_demo_token, verify_bearer_token
 from app.db.session import reset_database_state
 from app.main import create_app, frontend_directory
@@ -133,6 +133,23 @@ def test_frontend_directory_finds_a_build(monkeypatch: pytest.MonkeyPatch, tmp_p
 
     monkeypatch.setattr(main_module, "get_settings", lambda: _Settings())
     assert frontend_directory() == ui
+
+
+def test_ollama_is_not_configured_by_the_localhost_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    settings = Settings(_env_file=None)
+    assert settings.ollama_base_url  # the dev default still exists
+    assert settings.ollama_configured is False
+
+
+def test_ollama_is_configured_when_the_operator_sets_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+    settings = Settings(_env_file=None)
+    assert settings.ollama_configured is True
 
 
 @pytest.mark.skipif(not TEST_DB, reason="needs REPORX_TEST_DATABASE_URL")

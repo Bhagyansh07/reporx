@@ -105,7 +105,15 @@ def test_providers_keyless_works_without_keys() -> None:
             "ollama",
         }
         assert all(item["has_key"] is False for item in body)
-        assert all(item["status"] == "mock" for item in body)
+        statuses = {item["name"]: item["status"] for item in body}
+        # Ollama has no key and no explicit endpoint here, so it is honestly
+        # "unconfigured"; the cloud providers fall back to the demo template.
+        assert statuses == {
+            "gemini": "mock",
+            "groq": "mock",
+            "openrouter": "mock",
+            "ollama": "unconfigured",
+        }
         assert all(item["fallback"] for item in body)
 
         usage = client.get("/api/providers/usage?period=7d", headers=headers)

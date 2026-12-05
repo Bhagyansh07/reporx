@@ -149,8 +149,9 @@ Status: ðŸŸ¢ LIVE. Every piece of work exists here first. One task = one sit
 - [x] T-109 Render Blueprint + single-image GHCR CD with UI/health smoke (`render.yaml`, `.github/workflows/cd.yml`)
 - [x] T-110 README deploy/self-host/Ollama section and contract/decision updates
 - [x] T-111 Verify: ruff, keyless suite, DB suite, `tsc --noEmit`, `npm run build`
-- [~] T-112 Browser end-to-end pass against the local all-in-one app (demo sign-in, run, audit, bundle)
-- [ ] T-113 Build and run the Docker image on a machine with Docker
+- [~] T-112 Browser end-to-end pass against the local all-in-one app (demo sign-in, run, audit, bundle); API-level E2E passed, no browser connected
+- [x] T-113 Root image built and run end to end in CI (Postgres + migrations, UI at `/`, demo auth, project, run, audit, history) — local Docker still unavailable
+- [x] T-116 Honest LLM status: `ollama_configured` needs an explicit `OLLAMA_BASE_URL`; provider list and UI badge no longer claim a live model from the localhost default
 - [ ] T-114 Deploy via Render Blueprint and run `scripts/demo_check` against the public URL
 - [ ] T-115 Verify with real keys when available: Supabase/JWKS, Ollama/cloud LLM, Turnstile, R2, edge evidence
 
