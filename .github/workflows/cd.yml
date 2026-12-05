@@ -20,6 +20,8 @@ jobs:
   image:
     name: Build and push all-in-one image
     runs-on: ubuntu-latest
+    outputs:
+      image: ghcr.io/${{ github.repository }}:${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -43,10 +45,155 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  container:
+    name: Run the image end to end
+    runs-on: ubuntu-latest
+    needs: image
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: reporx
+          POSTGRES_PASSWORD: reporx
+          POSTGRES_DB: reporx
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U reporx -d reporx"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Start the image
+        run: |
+          # Host networking so the app can reach the Postgres service on 127.0.0.1:5432.
+          docker run -d --name reporx --network host \
+            -e APP_ENV=production \
+            -e DEMO_MODE=true \
+            -e DATABASE_URL=postgresql://reporx:reporx@127.0.0.1:5432/reporx \
+            -e WORKER_INLINE=true \
+            -e RATE_LIMIT_ENABLED=false \
+            -e PROVIDER_KEY_SECRET=ci-only-provider-secret \
+            -e BUNDLE_SIGNING_KEY=ci-only-bundle-secret \
+            ghcr.io/${{ github.repository }}:${{ github.sha }}
+      - name: Smoke the container
+        run: |
+          python - <<'PY'
+          import json
+          import time
+          import urllib.request
+
+          BASE = "http://127.0.0.1:8000"
+
+
+          def call(method, path, body=None, token=None):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method)
+              if body is not None:
+                  req.add_header("Content-Type", "application/json")
+              if token:
+                  req.add_header("Authorization", "Bearer " + token)
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  return resp.status, resp.read()
+
+
+          deadline = time.time() + 240
+          last = "not started"
+          health = None
+          while time.time() < deadline:
+              try:
+                  status, payload = call("GET", "/api/health")
+                  health = json.loads(payload)
+                  if health.get("status") == "ok":
+                      break
+                  last = f"status={health.get('status')} database={health.get('database')}"
+              except Exception as exc:  # noqa: BLE001
+                  last = f"{type(exc).__name__}: {exc}"
+              time.sleep(5)
+          else:
+              raise SystemExit(f"container never became healthy: {last}")
+          print("health ok", health["version"], "database", health["database"])
+
+          status, html = call("GET", "/")
+          if b"RepoRx" not in html:
+              raise SystemExit("root did not return the built UI")
+          print("ui ok", len(html), "bytes")
+
+          status, payload = call(
+              "POST", "/api/auth/demo-token", {"client_id": "ci-container-smoke"}
+          )
+          token = json.loads(payload)["access_token"]
+          print("demo token ok")
+
+          status, payload = call("GET", "/api/auth/me", token=token)
+          me = json.loads(payload)
+          if me["role"] != "owner" or not me["tenant_id"]:
+              raise SystemExit(f"unexpected identity: {me}")
+          print("identity ok", me["email"], me["role"])
+
+          status, payload = call(
+              "POST", "/api/projects", {"name": "CI container smoke", "template": "saas"}, token=token
+          )
+          project_id = json.loads(payload)["id"]
+          print("project ok", project_id)
+
+          status, payload = call(
+              "POST",
+              "/api/runs",
+              {
+                  "project_id": project_id,
+                  "brief": "Clinic booking app with doctors, slots, patients and invoices",
+              },
+              token=token,
+          )
+          run_id = json.loads(payload)["run_id"]
+          print("run accepted", run_id)
+
+          run = None
+          deadline = time.time() + 120
+          while time.time() < deadline:
+              status, payload = call("GET", f"/api/runs/{run_id}", token=token)
+              run = json.loads(payload)
+              if run["status"] in {"passed", "failed", "blocked", "cancelled"}:
+                  break
+              time.sleep(1)
+          if run is None or run["status"] != "passed":
+              raise SystemExit(f"run did not pass: {run and run['status']}")
+          print("run passed", run["node_count"], "nodes, proof", run["proof_score"])
+
+          status, payload = call("POST", f"/api/runs/{run_id}/audit/verify", {}, token=token)
+          audit = json.loads(payload)
+          if not audit["chain_ok"] or audit["event_count"] == 0:
+              raise SystemExit(f"audit chain invalid: {audit}")
+          print("audit ok", audit["event_count"], "events")
+
+          status, payload = call("GET", f"/api/runs?project_id={project_id}&limit=5", token=token)
+          history = json.loads(payload)
+          if not any(item["id"] == run_id for item in history):
+              raise SystemExit("run missing from history")
+          print("history ok", len(history))
+
+          status, payload = call("GET", "/api/meta/config")
+          config = json.loads(payload)
+          if "llm" not in config or "edge" not in config:
+              raise SystemExit("meta/config missing llm or edge")
+          print("meta ok", config["llm"]["mode"], "live=" + str(config["llm"]["live"]))
+
+          print("container smoke passed")
+          PY
+      - name: Container logs
+        if: always()
+        run: docker logs reporx || true
+
   deploy:
     name: Deploy and smoke
     runs-on: ubuntu-latest
-    needs: image
+    needs: container
     steps:
       - uses: actions/checkout@v4
       - name: Trigger Render deploy (optional)
