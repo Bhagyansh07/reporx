@@ -27,11 +27,18 @@ the zero-key demo. Optional local model:
 ```bash
 docker compose --profile ollama up --build
 docker compose exec ollama ollama pull llama3.2:3b
-# then run with: OLLAMA_BASE_URL=http://ollama:11434 docker compose up
+OLLAMA_BASE_URL=http://ollama:11434 docker compose up
 ```
 
-With a local Ollama installed outside Docker, the default
-`OLLAMA_BASE_URL=http://host.docker.internal:11434` is used.
+With a local Ollama installed outside Docker:
+
+```bash
+# PowerShell: $env:OLLAMA_BASE_URL='http://host.docker.internal:11434'
+OLLAMA_BASE_URL=http://host.docker.internal:11434 docker compose up --build
+```
+
+Compose leaves `OLLAMA_BASE_URL` empty by default, so the UI honestly reports
+Ollama as *unconfigured* until you set it; the zero-key template still works.
 
 ## Deploy a public URL
 

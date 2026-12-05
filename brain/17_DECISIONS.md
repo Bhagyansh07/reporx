@@ -147,7 +147,7 @@ Status: 🟢 ACTIVE. Any decision that changes architecture, scope, or a rule go
 - Date: 2026-12-05
 - Context: `OLLAMA_BASE_URL` needs a default so `run_dev.py` can reach a local model, but the same default made `/meta/config` and the provider list report a model that might not exist. The UI then showed "ollama llama3.2:3b" on a host with no Ollama.
 - Decision: `Settings.ollama_configured` is true only when `ollama_base_url` is explicitly present in the environment or `.env`. The router still attempts the localhost default, but status surfaces report `unconfigured` until an operator sets it. With an explicit endpoint the provider reports `configured` (set, not yet probed) and is not labelled simulated; the demo-mode Test button performs a real probe. The integrations header shows a live badge only when a provider's status is actually `live`.
-- Consequences: a local model works out of the box while the UI stays honest. Compose and Render set the variable explicitly when they mean it. A provider test remains the way to verify reachability and the model list.
+- Consequences: a local model works out of the box while the UI stays honest. Compose leaves the variable empty unless the operator sets it (host or `ollama` profile), and Render leaves it to the dashboard. A provider test remains the way to verify reachability and the model list.
 - Rejected: claiming a reachable model from a default URL; probing Ollama on every `/meta/config` request.
 
 ### D-034 — One all-in-one image and URL for self-host and public deploy

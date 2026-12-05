@@ -18,6 +18,7 @@ Newest first. One entry per finished task or meaningful decision. Keep entries s
 - Fixed: `sqlalchemy[asyncio]` in `requirements.txt`; the Linux image previously crashed with `ModuleNotFoundError: greenlet`, so migrations and the API could not start
 - Fixed: `ollama_configured` is true only when `OLLAMA_BASE_URL` is set explicitly; the localhost dev default is no longer presented as a configured model
 - Fixed: the provider list reports Ollama as `unconfigured` without an explicit endpoint and `configured` (unprobed) with one, and the integrations header shows a live badge only when a provider is actually `live`, not merely because live attempts are enabled. A configured local Ollama endpoint is never labelled simulated, and the demo-mode Test button probes it for real.
+- Changed: `docker compose` no longer hard-codes `OLLAMA_BASE_URL=http://host.docker.internal:11434`; it is empty unless the operator sets it, so the default compose stack honestly reports Ollama as unconfigured
 - Changed: README verification status now records the CI image + runtime smoke as verified; Render deploy and real provider keys remain unverified
 - Verified: GitHub Actions runs `47546884722` (main) and `47546888881` (tag) — image build, container start, migrations, UI at `/`, demo flow and audit all green; earlier `47499224353` proved the greenlet fix
 - Verified locally: Ollama 0.40.21 with `qwen2.5:0.5b` answered `/api/analyze` as `mode: live` in ~1s; `/api/providers/ollama/test` returned `Reachable` with `simulated: false`

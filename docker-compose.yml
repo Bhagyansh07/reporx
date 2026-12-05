@@ -21,7 +21,10 @@ services:
       RATE_LIMIT_ENABLED: "true"
       # Real LLM order: Ollama -> cloud keys -> deterministic template.
       LLM_MODE: ${LLM_MODE:-auto}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      # Empty by default: the UI reports Ollama as unconfigured until you set
+      # this. Use http://host.docker.internal:11434 for a host install, or
+      # http://ollama:11434 with the ollama profile below.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
       PROVIDER_KEY_SECRET: ${PROVIDER_KEY_SECRET:-}
       BUNDLE_SIGNING_KEY: ${BUNDLE_SIGNING_KEY:-}
