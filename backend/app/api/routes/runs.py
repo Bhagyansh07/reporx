@@ -6,6 +6,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -34,6 +35,7 @@ from app.services.runs import (
     get_node,
     get_run,
     list_nodes,
+    list_runs,
     log_lines,
     run_counts,
     trace_spans,
@@ -106,6 +108,23 @@ async def create_run_endpoint(
         mode=payload.mode,
     )
     return RunCreatedOut(run_id=run.id)
+
+
+@router.get("/runs", response_model=list[RunOut])
+async def read_runs(
+    session: DbSession,
+    principal: ViewerPrincipal,
+    project_id: Annotated[UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> list[RunOut]:
+    db = _require_db(session)
+    runs = await list_runs(
+        db,
+        tenant_id=principal.tenant_id,
+        project_id=project_id,
+        limit=limit,
+    )
+    return [await run_out(db, tenant_id=principal.tenant_id, run=run) for run in runs]
 
 
 @router.get("/runs/{run_id}", response_model=RunOut)

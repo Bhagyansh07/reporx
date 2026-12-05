@@ -19,6 +19,8 @@ os.environ["OPENROUTER_API_KEY"] = ""
 os.environ["GITHUB_TOKEN"] = ""
 os.environ["SENTRY_DSN"] = ""
 os.environ["RATE_LIMIT_ENABLED"] = "false"
+# Keep `/` deterministic in tests: never pick up a developer's local `out/`.
+os.environ["FRONTEND_DIR"] = os.path.join(os.path.dirname(__file__), "no-built-ui")
 
 # psycopg async does not support ProactorEventLoop on Windows.
 if sys.platform.startswith("win"):
@@ -40,6 +42,7 @@ def client() -> TestClient:
     os.environ["DEMO_MODE"] = "true"
     os.environ["SUPABASE_JWT_SECRET"] = ""
     os.environ["RATE_LIMIT_ENABLED"] = "false"
+    os.environ["FRONTEND_DIR"] = os.path.join(os.path.dirname(__file__), "no-built-ui")
     clear_settings_cache()
     reset_database_state()
     with TestClient(app) as test_client:

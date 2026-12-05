@@ -62,6 +62,12 @@ async def meta_config() -> dict[str, object]:
         },
         "edge": edge_status(),
         "storage": bundle_storage_backend(),
+        "llm": {
+            "mode": settings.llm_mode,
+            "live": settings.llm_live,
+            "ollama_configured": bool(settings.ollama_base_url),
+            "ollama_model": settings.ollama_model,
+        },
         "api_slots": API_SLOTS,
         "llm_providers": LLM_PROVIDERS,
         "service_slots": SERVICE_SLOTS,

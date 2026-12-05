@@ -83,6 +83,28 @@ async def append_event(
     return event
 
 
+async def list_runs(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    project_id: UUID | None = None,
+    limit: int = 20,
+) -> list[Run]:
+    """Newest runs first. The UI has no other way to show run history."""
+
+    session = _require_db(session)
+    stmt = (
+        select(Run)
+        .where(Run.tenant_id == tenant_id)
+        .order_by(Run.created_at.desc())
+        .limit(min(max(limit, 1), 50))
+    )
+    if project_id is not None:
+        stmt = stmt.where(Run.project_id == project_id)
+    result = await session.execute(stmt)
+    return list(result.scalars().all())
+
+
 async def get_run(session: AsyncSession, *, tenant_id: UUID, run_id: UUID) -> Run:
     run = await session.scalar(select(Run).where(Run.id == run_id, Run.tenant_id == tenant_id))
     if run is None:

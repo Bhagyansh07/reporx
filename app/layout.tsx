@@ -1,10 +1,14 @@
 import type { Metadata } from 'next';
-import '@xyflow/react/dist/style.css';
 import './globals.css';
 
 export const metadata: Metadata = {
   title: 'RepoRx',
-  description: 'IDE-style AI build cockpit with live workflow graph, proof gates and replayable audit.',
+  description:
+    'Mission-control console for AI build runs: spec, agents, proof gates and a replayable hash-chained audit log.',
+};
+
+export const viewport = {
+  themeColor: '#0a0a0b',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

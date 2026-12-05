@@ -1,0 +1,30 @@
+# Keep the image small and reproducible. The UI build needs app/, components/,
+# lib/ and the config files, so those stay in the context.
+.git
+.github
+.gitignore
+.vscode
+brain
+docs
+
+node_modules
+.next
+out
+*.tsbuildinfo
+
+backend/__pycache__
+backend/**/__pycache__
+backend/.pytest_cache
+backend/.ruff_cache
+backend/.venv
+**/*.pyc
+**/*.pyo
+
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+
+pgdata

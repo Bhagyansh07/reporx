@@ -1,0 +1,53 @@
+# Render blueprint: one public URL, one Docker image (API + built UI).
+# Create a Blueprint from this repo, then open the service URL.
+#
+# The free web plan sleeps after inactivity; the free Postgres expires after
+# 30 days. That is fine for a demo, not for real tenants. DEMO_MODE=true keeps
+# the product usable with no external keys; set it to false and add Supabase
+# auth before you put real data behind it.
+
+services:
+  - type: web
+    name: reporx
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "true"
+      - key: CORS_ORIGINS
+        value: ""
+      - key: WORKER_INLINE
+        value: "true"
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: LLM_MODE
+        value: auto
+      - key: DATABASE_URL
+        fromDatabase:
+          name: reporx-db
+          property: connectionString
+      - key: PROVIDER_KEY_SECRET
+        generateValue: true
+      - key: BUNDLE_SIGNING_KEY
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: OLLAMA_BASE_URL
+        sync: false
+
+databases:
+  - name: reporx-db
+    plan: free
+    databaseName: reporx
+    user: reporx

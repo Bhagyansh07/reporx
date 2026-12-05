@@ -1,34 +1,100 @@
 # RepoRx
 
-IDE-style AI build cockpit: prompt ya imported repo se spec, live workflow graph, sandbox build, proof gate, audit chain aur replay.
+Mission-control console for AI-assisted builds. You write a brief (or import a
+repo), RepoRx produces a spec, walks a visible pipeline, runs a sandboxed build,
+scores a proof report, and writes every step into a hash-chained audit log you
+can replay and verify offline.
 
-## Kya chal raha hai
+- **One URL, one container.** FastAPI serves the exported Next.js UI at `/` and
+  the API at `/api/*`.
+- **Zero-key demo works today.** No Supabase, no LLM keys, no paid services.
+  Deterministic template output is labelled `demo` everywhere.
+- **Real Ollama when you want it.** Add a local model and the same pipeline uses
+  it; cloud providers are fallbacks, not requirements.
+- **Proof is computed from evidence**, never claimed. The UI separates
+  *configured* edge protection from *verified* protection.
 
-- Prompt Analyzer: prompt ko structured spec me badalta hai with readiness score.
-- Live DAG: Analyze -> Spec -> Schema -> API -> UI -> Sandbox Build -> Proof Test -> Preview.
-- Red-team switch: malicious README inject karo, taint gate build ko block karta hai.
-- Chaos control: Kill Worker / Resume Worker — checkpoint se wapas aata hai.
-- Audit chain: Tamper Audit dabao, chain red ho jati hai.
-- 10 free API slots: 3 live-wired, 7 mock + fallback (keys server-side `.env` me).
-
-## Run karo
-
-Frontend:
+## Quick start (self-host, one command)
 
 ```bash
-npm install
-npm run dev
+docker compose up --build
+# UI + API: http://localhost:8000
 ```
 
-Backend (optional — bina backend ke bhi demo mode me chalega):
+That starts the app, Postgres and Redis. No key is required; the app opens in
+the zero-key demo. Optional local model:
+
+```bash
+docker compose --profile ollama up --build
+docker compose exec ollama ollama pull llama3.2:3b
+# then run with: OLLAMA_BASE_URL=http://ollama:11434 docker compose up
+```
+
+With a local Ollama installed outside Docker, the default
+`OLLAMA_BASE_URL=http://host.docker.internal:11434` is used.
+
+## Deploy a public URL
+
+### Render (fastest)
+
+1. Push this repo to GitHub.
+2. Render → **New → Blueprint** → select the repo. `render.yaml` creates the
+   web service and a Postgres database.
+3. Open the service URL. The build runs the root `Dockerfile`, which builds the
+   UI and serves it from the API.
+
+Free Render services sleep on inactivity, and the free Postgres expires after
+30 days. For a durable deployment use a paid plan or point `DATABASE_URL` at
+your own Postgres.
+
+### Any Docker host / GHCR
+
+CI builds `ghcr.io/<owner>/<repo>:latest` on every push to `main`
+(`.github/workflows/cd.yml`). Run it anywhere:
+
+```bash
+docker run -p 8000:8000 -e DEMO_MODE=true ghcr.io/<owner>/<repo>:latest
+```
+
+Add `DATABASE_URL`, `PROVIDER_KEY_SECRET`, `BUNDLE_SIGNING_KEY` and provider
+keys as environment variables when you want persistence and live models.
+
+### API only
+
+If you delete `out/`/`static/`, the backend keeps its JSON root at `/` and works
+as an API-only service. The Streamlit-free UI is optional; the API contract is
+in `docs/` and `brain/07_API_CONTRACT.md`.
+
+## Local development
+
+Backend:
 
 ```bash
 cd backend
+python -m venv .venv && . .venv/Scripts/activate   # Windows
 pip install -r requirements.txt
 python run_dev.py          # http://127.0.0.1:8000
 ```
 
-Seed demo data (optional, needs Postgres):
+Frontend (separate dev server, talks to the API on :8000):
+
+```bash
+npm install
+npm run dev                # http://localhost:3000
+```
+
+Useful commands:
+
+```bash
+npm run build              # static export to out/
+npm run typecheck
+cd backend
+$env:PYTHONPATH="."
+python -m pytest -q        # keyless suite
+python -m scripts.demo_check --base-url http://127.0.0.1:8000
+```
+
+Database (optional):
 
 ```bash
 cd backend
@@ -37,41 +103,43 @@ python -m alembic upgrade head
 python -m scripts.seed
 ```
 
-Poora stack Docker se:
+## Configuration
 
-```bash
-docker compose up --build  # API :8000, Postgres :5432, Redis :6379
-```
+All settings are environment variables; names are documented in
+`backend/.env.example`. The important ones:
 
-Keyless demo check (server chalu hone ke baad):
+| Variable | Purpose |
+| --- | --- |
+| `DEMO_MODE` | `true` keeps the zero-key demo and local demo sign-in enabled. |
+| `DATABASE_URL` | Empty = in-memory demo. Set for persistence, imports, run history. |
+| `PROVIDER_KEY_SECRET` | Encrypts BYOK provider keys at rest. Generate a random value. |
+| `BUNDLE_SIGNING_KEY` | Signs proof bundles so they verify offline. |
+| `LLM_MODE` | `auto` (default) → Ollama → Gemini → Groq → OpenRouter → template. |
+| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | Local model endpoint and name. |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Optional cloud fallbacks. |
+| `CORS_ORIGINS` | Only needed for a separate frontend origin; same-origin deploy leaves it empty. |
 
-```bash
-cd backend
-python -m scripts.demo_check
-```
+Secrets are read server-side and never returned by the API or written to logs.
 
-Tests:
+## Auth and tenancy
 
-```bash
-cd backend
-$env:PYTHONPATH="."
-python -m pytest -q        # bina REPORX_TEST_DATABASE_URL = keyless suite
-```
+- With Supabase configured, the API verifies Supabase JWTs.
+- In demo mode, `POST /api/auth/demo-token` mints a local HS256 token bound to a
+  stable per-browser `client_id`. The frontend keeps it in memory only.
+- Tenant and role always come from the `memberships` table, not from token
+  claims. RLS is applied per request.
+- **Demo mode is open by design.** Do not put real tenant data behind it. Set
+  `DEMO_MODE=false`, configure Supabase, and remove the public demo before
+  treating the deployment as private.
 
-Browser: http://localhost:3000
+## Honest status
 
-## 5-minute demo
+Verified in this repo: the keyless test suite, the DB-backed suite, static UI
+export, API shapes, audit hash chain, proof scoring, and the zero-key demo.
 
-1. Prompt likho: “Clinic booking app with doctors, slots, patients and invoices”.
-2. Analyze & Run dabao. Right panel me spec aur readiness dikhega.
-3. Center me nodes ek-ek karke chalenge, wires animate hongi.
-4. Kill Worker dabao, phir Resume Worker — log me checkpoint resume dikhega.
-5. Red-team switch on karo, dobara Run. Build node failed hoga, proof pending rahega.
-6. Tamper Audit dabao — audit chain red.
-7. Proof passthrough ke liye attack off karke dobara Run karo, proof badge green.
+Not verified here because the keys/services are absent: live Supabase/JWKS,
+live LLM providers, Render deploy, Turnstile, WAF/Access, R2 persistence, and
+container builds on a machine without Docker. The UI reports those as
+*configured but unverified* rather than claiming protection.
 
-## Enterprise boundary
-
-Ye sprint me end-to-end working product aur enterprise patterns hain: tenant-ready auth, RLS-ready schema, queue/checkpoint, sandbox caps, egress allowlist, hash-chain audit, fallback API gateway.
-
-Multi-region deployment, full Kubernetes, production-grade org policies aur real payment billing future scope me hain — report me clearly likha gaya hai.
+See `brain/` for the decision log, API contract, security model and task board.

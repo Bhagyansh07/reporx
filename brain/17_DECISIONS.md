@@ -136,6 +136,34 @@ Status: 🟢 ACTIVE. Any decision that changes architecture, scope, or a rule go
 - Consequences: When keys arrive, wiring the gateway/R2 changes call sites, not contracts. The UI badge can show `demo-bypass`/`off` without pretending production is protected.
 - Rejected: trusting `CF-Access-Authenticated-User-Email` without a server-side check; silently disabling Turnstile when the secret is missing; claiming WAF/cache rules from process env.
 
+### D-034 — One all-in-one image and URL for self-host and public deploy
+- Date: 2026-12-05
+- Context: The product has to be usable by anyone on their own machine and reachable at a public URL without asking them to run two servers or buy hosting. Render's free web service and a laptop both favor one process.
+- Decision: the root `Dockerfile` builds the Next.js static export in a Node stage, copies it to the FastAPI image as `/app/static`, and FastAPI mounts it last at `/` so `/api/*` always wins. `docker compose up --build` is the self-host path; `render.yaml` is the public Blueprint. The API-only mode stays: with no UI build the JSON root returns. A CD workflow builds `ghcr.io/<owner>/<repo>:latest` from the root image.
+- Consequences: one URL, no CORS in the hosted default, one healthcheck. The UI must stay a static export (no server components, no Next API routes); `NEXT_PUBLIC_API_URL` is empty in the export so requests are same-origin. Docker is not available on the build machine, so the image is written and reviewed but not built here.
+- Rejected: separate Vercel frontend + Render API for v1 (two deploys, CORS, two env sets); serving the UI from a CDN only.
+
+### D-035 — Demo sign-in is a local HS256 token, memory-only in the browser
+- Date: 2026-12-05
+- Context: Supabase keys are absent, but the console still needs an authenticated identity to exercise tenancy, runs and audit. A hard-coded token in the bundle or localStorage would leak and rot.
+- Decision: `POST /api/auth/demo-token` takes a stable per-browser `client_id`, derives a uuid5 user, resolves a real membership when the database is present (bootstrapping a personal workspace otherwise), and mints the existing local HS256 token with a 12h TTL. The frontend holds the token in memory only and re-mints on reload. The route returns 403 when `DEMO_MODE` is false. Tenant/role still come from `memberships`, never from claims (D-025).
+- Consequences: reloading the page re-authenticates; a known `client_id` gives the same demo workspace. Without a configured `PROVIDER_KEY_SECRET`, the demo signing secret is stable and public, which is acceptable only because demo mode is open by design. Real tenants require `DEMO_MODE=false` + Supabase.
+- Rejected: a static token committed to the frontend; trusting a `tenant_id` claim from the demo token.
+
+### D-036 — Frontend is a static export with an in-memory API client
+- Date: 2026-12-05
+- Context: The old UI was a mock graph with mock data and no backend calls. The contract already covers every screen.
+- Decision: rewrite the repo-root Next app as a dark mission-control console (Build, Projects, Integrations, Security, Audit) driven by `lib/workspace.tsx`. `lib/api.ts` is a typed client for the documented endpoints only; `lib/types.ts` mirrors the Pydantic schemas. Run history comes from `GET /api/runs?project_id=&limit=` newest first. The export uses `trailingSlash` and unoptimized images; stale React Flow components and mocks are removed.
+- Consequences: any new endpoint must land in `docs/MASTER_PROMPT.md` §5, `brain/07_API_CONTRACT.md` and `lib/types.ts` together. The UI cannot claim edge protection that `/meta/edge` reports as unverified.
+- Rejected: keeping React Flow for the pipeline (decorative, heavy); a second frontend directory.
+
+### D-037 — Ollama is the default real LLM; cloud keys are fallbacks
+- Date: 2026-12-05
+- Context: The owner explicitly wants `ollama` on a local machine, while the public demo may have no model at all.
+- Decision: `app/services/llm.py` resolves `LLM_MODE=auto` in order Ollama → Gemini → Groq → OpenRouter → deterministic template. A live call is attempted with a timeout; only a successful live response is labelled live, otherwise the run keeps `mode: "demo"` and the template output. `GET /api/meta/config#llm` reports `mode`, `live`, `ollama_configured` and `ollama_model` without exposing keys. Compose exposes `OLLAMA_BASE_URL`, and an optional `ollama` profile runs a local model container.
+- Consequences: self-host works with no cloud account. The public demo stays deterministic unless keys or a reachable Ollama exist. No free-tier key rotation (D-004).
+- Rejected: making a cloud provider mandatory; silently pretending template output came from a model.
+
 
 ### D-001 — Unit of work is a run, not a chat
 - Date: 2026-12-02

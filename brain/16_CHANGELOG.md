@@ -12,6 +12,22 @@ Newest first. One entry per finished task or meaningful decision. Keep entries s
 - Removed: ...
 ```
 
+## 2026-12-05 — v0.15.0 (usable product: UI, demo auth, one-URL deploy, Ollama)
+
+- Added: `POST /api/auth/demo-token` + `GET /api/auth/me` (`app/api/routes/auth.py`, `app/schemas/auth.py`); stable per-`client_id` uuid5 identity, real membership when a DB exists, 12h local HS256 token, `403` when `DEMO_MODE=false`
+- Added: `GET /api/runs?project_id=&limit=` newest-first run history (`runs.list_runs`)
+- Added: `app/services/llm.py` — Ollama → Gemini → Groq → OpenRouter → deterministic template, live-only enrichment labelled honestly; `/meta/config#llm` reports `mode`, `live`, `ollama_configured`, `ollama_model`
+- Added: static UI serving — `frontend_directory()` + mount at `/` last, explicit `FRONTEND_DIR` is authoritative, API-only JSON root preserved
+- Added: rewritten frontend at the repo root (`app/`, `components/`, `lib/`) — Build, Projects, Integrations, Security and Audit views driven by a typed API client and one workspace provider; dark mission-control design system; demo sign-in held in memory only
+- Added: run history in Projects, GitHub/ZIP import flow, Ollama/provider key UI, proof and bundle verification, audit tamper/restore
+- Added: root all-in-one `Dockerfile` + `.dockerignore` (Node export stage → FastAPI + `/app/static`), `render.yaml` Blueprint, single-image GHCR CD with UI+health smoke
+- Changed: `docker-compose.yml` now runs one `app` service (UI+API on `:8000`) with Postgres/Redis and an optional `ollama` profile; stale React Flow/mock components and `@xyflow/react` removed
+- Changed: `next.config.mjs` uses `output: 'export'`, `trailingSlash`, unoptimized images and same-origin API default; `npm run typecheck` added
+- Changed: `docs/MASTER_PROMPT.md` §5 and `brain/07_API_CONTRACT.md` document auth, `GET /runs`, `meta.llm`, and membership-derived tenancy
+- Changed: README rewritten for self-host, Render deploy, local dev, Ollama and honest verification status
+- Fixed: tests pin `FRONTEND_DIR` so a local `out/` no longer changes `/`; `frontend_directory()` covers both “explicit path missing” and “build present”
+- Verified: `ruff check` + `ruff format --check` clean; keyless suite passes; DB suite passes against Postgres 16 (`reporx_test`, head `0006`); `npx tsc --noEmit` clean; `npm run build` exports the static UI
+
 ## 2026-12-05 — v0.14.0 (Milestone 8 + 9: deploy, demo, edge)
 
 - Added: `app/core/ratelimit.py` — sliding-window limiter, `RateLimitMiddleware` (60 req/min per identity) and `rate_limit()` dependency (10 runs/hour, 5 imports/hour per tenant); 429 with `Retry-After`

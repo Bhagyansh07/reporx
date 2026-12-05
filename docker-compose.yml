@@ -1,8 +1,47 @@
-# Local parity for CI (brain/12_CICD_GITHUB_ACTIONS.md §9).
-# `docker compose up --build` starts Postgres, Redis and the API on :8000.
-# Frontend keeps running with `npm run dev` on :3000.
+# Local all-in-one stack. `docker compose up --build` starts Postgres, Redis and
+# the app (FastAPI + built UI) on http://localhost:8000 — no Node process, no
+# separate frontend. `docker compose --profile ollama up --build` also starts a
+# local Ollama container; then set OLLAMA_BASE_URL=http://ollama:11434.
+#
+# The zero-key demo works out of the box. Add provider keys only when you want
+# live LLM calls (brain/20_ENV_SETUP.md).
 
 services:
+  app:
+    build:
+      context: .
+    environment:
+      APP_ENV: local
+      DEMO_MODE: "true"
+      # Same-origin deploy: the UI is served by this container, so no CORS.
+      CORS_ORIGINS: ""
+      DATABASE_URL: postgresql://reporx:reporx@db:5432/reporx
+      UPSTASH_REDIS_URL: redis://redis:6379
+      WORKER_INLINE: "true"
+      RATE_LIMIT_ENABLED: "true"
+      # Real LLM order: Ollama -> cloud keys -> deterministic template.
+      LLM_MODE: ${LLM_MODE:-auto}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+      PROVIDER_KEY_SECRET: ${PROVIDER_KEY_SECRET:-}
+      BUNDLE_SIGNING_KEY: ${BUNDLE_SIGNING_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
+      CLOUDFLARE_AI_GATEWAY_URL: ${CLOUDFLARE_AI_GATEWAY_URL:-}
+    ports:
+      - "8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   db:
     image: postgres:16-alpine
     environment:
@@ -29,33 +68,16 @@ services:
       timeout: 5s
       retries: 10
 
-  api:
-    build:
-      context: ./backend
-    environment:
-      APP_ENV: local
-      DEMO_MODE: "true"
-      CORS_ORIGINS: http://localhost:3000
-      DATABASE_URL: postgresql://reporx:reporx@db:5432/reporx
-      UPSTASH_REDIS_URL: redis://redis:6379
-      WORKER_INLINE: "true"
-      RATE_LIMIT_ENABLED: "true"
-      PROVIDER_KEY_SECRET: ${PROVIDER_KEY_SECRET:-}
-      BUNDLE_SIGNING_KEY: ${BUNDLE_SIGNING_KEY:-}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
-      TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
-      CLOUDFLARE_AI_GATEWAY_URL: ${CLOUDFLARE_AI_GATEWAY_URL:-}
+  # Optional local model. Start with: docker compose --profile ollama up --build
+  # Then pull a model once: docker compose exec ollama ollama pull llama3.2:3b
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
     ports:
-      - "8000:8000"
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
 
 volumes:
   pgdata:
+  ollama:

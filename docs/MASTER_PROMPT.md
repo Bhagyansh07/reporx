@@ -207,14 +207,27 @@ Sandbox runner (ephemeral Docker: network none, read-only fs, cpu/mem caps, time
 ## 5. Shared API contract
 
 Base `/api`. JSON unless stated. Errors: `{ "error": { "code", "message", "request_id" } }`.
-Auth: `Authorization: Bearer <supabase_jwt>`. Tenant comes from the JWT claim only.
+Auth: `Authorization: Bearer <supabase_jwt>` in production, or a local demo token
+from `POST /auth/demo-token` when `DEMO_MODE` is on. The token identifies the
+user; tenant and role are resolved from `memberships` (D-025), never trusted
+from token claims.
+
+### 5.0 Auth
+
+| Method | Path | Body | Returns |
+|--------|------|------|---------|
+| POST | `/auth/demo-token` | `{ client_id, email?, display_name? }` | `{ access_token, token_type, expires_in, demo, user: { id, email, display_name, tenant_id, role } }` |
+| GET | `/auth/me` | - | `{ id, email, display_name, tenant_id, role, demo }` |
+
+`/auth/demo-token` is disabled with `403 FORBIDDEN` when `DEMO_MODE` is false.
+The token is an HS256 JWT with a 12h default TTL, stable per `client_id`.
 
 ### 5.1 Meta and providers
 
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/health` | `{ status, version, mode, queue_depth, worker_heartbeat }` |
-| GET | `/meta/config` | feature flags: `live_llm`, `live_github`, `sandbox_enabled`, `bundle_signing`, `live_trace`, `edge`, `storage`, `limits` |
+| GET | `/meta/config` | feature flags: `live_llm`, `live_github`, `sandbox_enabled`, `bundle_signing`, `live_trace`, `edge`, `storage`, `limits`, `llm` (`mode`, `live`, `ollama_configured`, `ollama_model`) |
 | GET | `/meta/edge` | edge status: Turnstile (live/demo-bypass/off), AI Gateway, R2, Access; `configured` vs `verified` |
 | GET | `/providers` | BYOK provider list with status, never returning key material |
 | POST | `/providers/{name}/key` | `{ key, label? }` store encrypted |
@@ -265,6 +278,7 @@ Auth: `Authorization: Bearer <supabase_jwt>`. Tenant comes from the JWT claim on
 | Method | Path | Body | Returns |
 |--------|------|------|---------|
 | POST | `/runs` | `{ project_id, brief, template, constraints }` | `202 { run_id }` |
+| GET | `/runs` | `?project_id=&limit=` | `Run[]`, newest first |
 | GET | `/runs/{id}` | - | `Run` |
 | GET | `/runs/{id}/events` | SSE | stream |
 | GET | `/runs/{id}/nodes` | - | `RunNode[]` |

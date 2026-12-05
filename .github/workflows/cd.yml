@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -16,7 +18,7 @@ concurrency:
 
 jobs:
   image:
-    name: Build and push backend image
+    name: Build and push all-in-one image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,12 +30,16 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Image metadata
         id: meta
-        run: echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          echo "repo=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
-          context: ./backend
+          context: .
           push: true
-          tags: ghcr.io/${{ github.repository }}/api:${{ steps.meta.outputs.tag }}
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.repo }}:${{ steps.meta.outputs.tag }}
+            ghcr.io/${{ steps.meta.outputs.repo }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -48,19 +54,10 @@ jobs:
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
         run: |
           if [ -z "${RENDER_DEPLOY_HOOK:-}" ]; then
-            echo "No RENDER_DEPLOY_HOOK secret; skipping backend deploy."
+            echo "No RENDER_DEPLOY_HOOK secret; skipping deploy."
             exit 0
           fi
           curl -fsS -X POST "$RENDER_DEPLOY_HOOK" > /dev/null
-      - name: Trigger Vercel deploy (optional)
-        env:
-          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
-        run: |
-          if [ -z "${VERCEL_DEPLOY_HOOK:-}" ]; then
-            echo "No VERCEL_DEPLOY_HOOK secret; skipping frontend deploy."
-            exit 0
-          fi
-          curl -fsS -X POST "$VERCEL_DEPLOY_HOOK" > /dev/null
       - name: Smoke test
         env:
           BASE_URL: ${{ vars.SMOKE_BASE_URL }}
@@ -76,16 +73,24 @@ jobs:
           import urllib.request
 
           base = os.environ["BASE_URL"].rstrip("/")
-          deadline = time.time() + 180
+          deadline = time.time() + 240
+          last = "not started"
           while time.time() < deadline:
               try:
                   with urllib.request.urlopen(f"{base}/api/health", timeout=10) as r:
                       body = json.load(r)
                   if body.get("status") == "ok":
                       print("health ok", body.get("version"))
+                      with urllib.request.urlopen(f"{base}/", timeout=10) as r:
+                          html = r.read(4000).decode("utf-8", "replace")
+                      if "<div id=\"__next\"" not in html and "RepoRx" not in html:
+                          raise SystemExit("smoke failed: / did not return the built UI")
+                      print("ui ok")
                       raise SystemExit(0)
+                  last = f"status={body.get('status')}"
               except Exception as exc:  # noqa: BLE001
-                  print("waiting:", type(exc).__name__)
+                  last = f"{type(exc).__name__}: {exc}"
+              print("waiting:", last)
               time.sleep(5)
-          raise SystemExit("smoke failed: /api/health never became ok")
+          raise SystemExit(f"smoke failed: {base} never became healthy ({last})")
           PY

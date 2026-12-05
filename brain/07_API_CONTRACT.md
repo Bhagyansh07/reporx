@@ -2,19 +2,20 @@
 
 Status: 🟢 ACTIVE. Full shapes in `docs/MASTER_PROMPT.md` Section 5. This file is the index and the rules.
 
-Base: `/api`. Auth: `Authorization: Bearer <supabase_jwt>`. The JWT identifies the user; tenant and role are resolved from `memberships` (D-025), never trusted from claims.
+Base: `/api`. Auth: `Authorization: Bearer <supabase_jwt>` in production, or a local demo token from `POST /auth/demo-token` when `DEMO_MODE` is on. The JWT identifies the user; tenant and role are resolved from `memberships` (D-025), never trusted from claims.
 
 ## 1. Groups
 
 | Group | Endpoints |
 |-------|-----------|
+| Auth | `POST /auth/demo-token`, `GET /auth/me` |
 | Meta | `GET /health`, `GET /meta/config`, `GET /meta/edge` |
 | Providers | `GET /providers`, `POST /providers/{name}/key`, `DELETE /providers/{name}/key`, `POST /providers/{name}/test`, `GET /providers/usage` |
 | Mesh | `GET /apis`, `POST /apis/{name}/test`, `POST /apis/{name}/kill`, `POST /apis/{name}/restore` |
 | Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}` |
 | Imports | `POST /projects/{id}/imports/github`, `POST /projects/{id}/imports/upload`, `GET /projects/{id}/imports`, `GET /imports/{id}/tree`, `GET /imports/{id}/file` |
 | Spec | `POST /spec/clarify`, `POST /spec/generate`, `GET/PATCH /spec/{project_id}`, `GET/POST /spec/{project_id}/constitution`, `POST /spec/{project_id}/export`, `GET /spec/{project_id}/checks` |
-| Runs | `POST /runs`, `GET /runs/{id}`, `GET /runs/{id}/events`, `GET /runs/{id}/nodes`, `GET /runs/{id}/nodes/{node_id}`, `POST /runs/{id}/actions`, `GET /runs/{id}/log`, `GET /runs/{id}/trace` |
+| Runs | `POST /runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/events`, `GET /runs/{id}/nodes`, `GET /runs/{id}/nodes/{node_id}`, `POST /runs/{id}/actions`, `GET /runs/{id}/log`, `GET /runs/{id}/trace` |
 | Security | `POST /runs/{id}/security/scan`, `GET /runs/{id}/security/findings`, `GET /security/findings/{id}`, `POST /security/findings/{id}/fix-prompt`, `POST /security/deps/check`, `POST /security/rls-test`, `GET/PATCH /security/policy`, `GET /security/isolation-check` |
 | Proof | `POST/GET /runs/{id}/proof`, `GET /runs/{id}/bundle`, `POST /bundles/verify` |
 | Audit | `GET /runs/{id}/audit`, `POST /runs/{id}/audit/verify`, `POST /runs/{id}/audit/tamper`, `POST /runs/{id}/fork` |

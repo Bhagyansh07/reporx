@@ -7,9 +7,11 @@ Run locally:
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import api_router
 from app.core.config import get_settings
@@ -57,6 +59,39 @@ async def lifespan(_: FastAPI):
     logger.info("shutdown", extra={"status": "stopping"})
 
 
+def frontend_directory() -> Path | None:
+    """Locate a built static UI, if one was shipped with the app.
+
+    No UI directory means the API keeps its JSON root. This keeps the backend
+    runnable on its own for tests and API-only deployments.
+    """
+
+    settings = get_settings()
+    here = Path(__file__).resolve()
+    if settings.frontend_dir:
+        # An explicit path is authoritative: deployments and tests must be able
+        # to pin the UI (or prove there is none) without walking the filesystem.
+        candidate = Path(settings.frontend_dir)
+        return candidate if (candidate / "index.html").is_file() else None
+
+    candidates: list[Path] = []
+    candidates.extend(
+        [
+            here.parents[2] / "out",  # repo root when running from backend/
+            here.parents[1] / "static",  # /app/static in the all-in-one image
+            Path.cwd() / "out",
+            Path.cwd() / "static",
+        ]
+    )
+    for candidate in candidates:
+        try:
+            if (candidate / "index.html").is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -95,14 +130,23 @@ def create_app() -> FastAPI:
     install_error_handlers(app)
     app.include_router(api_router, prefix=settings.api_prefix)
 
-    @app.get("/")
-    async def root() -> dict[str, str]:
-        return {
-            "name": settings.app_name,
-            "version": settings.app_version,
-            "docs": "/api/docs",
-            "health": f"{settings.api_prefix}/health",
-        }
+    ui_dir = frontend_directory()
+    if ui_dir is not None:
+        # Mounted last so every /api route above wins. Same-origin means the
+        # browser needs no CORS and the deploy is a single URL.
+        app.mount("/", StaticFiles(directory=ui_dir, html=True), name="ui")
+        logger.info("static ui served from %s", ui_dir)
+    else:
+
+        @app.get("/")
+        async def root() -> dict[str, object]:
+            return {
+                "name": settings.app_name,
+                "version": settings.app_version,
+                "docs": "/api/docs",
+                "health": f"{settings.api_prefix}/health",
+                "ui": False,
+            }
 
     return app
 

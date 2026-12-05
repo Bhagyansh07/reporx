@@ -135,6 +135,25 @@ Status: ðŸŸ¢ LIVE. Every piece of work exists here first. One task = one sit
 - [ ] T-098 Capture edge evidence for the report (blocked request, Turnstile, gateway dashboard, R2 hash)
 - [ ] T-099 Security-auditor pass on auth, import, audit chain, bundle, provider keys
 
+## Milestone 10 — Usable product: frontend, demo auth, one-URL deploy
+
+- [x] T-100 `POST /auth/demo-token` + `GET /auth/me`; stable per-browser identity, DB-aware membership, 12h TTL, disabled outside demo mode (`app/api/routes/auth.py`, `app/schemas/auth.py`, `tests/test_deploy.py`)
+- [x] T-101 `GET /runs?project_id=&limit=` newest-first history (`app/services/runs.py`, `app/api/routes/runs.py`)
+- [x] T-102 LLM router: Ollama → Gemini → Groq → OpenRouter → template; live-only enrichment; `/meta/config#llm` (`app/services/llm.py`)
+- [x] T-103 Static UI serving from FastAPI; explicit `FRONTEND_DIR` authoritative; API-only JSON root kept (`app/main.py`, `tests/test_deploy.py`)
+- [x] T-104 Frontend rewrite: typed API client + workspace provider (`lib/api.ts`, `lib/types.ts`, `lib/workspace.tsx`)
+- [x] T-105 Console views: Build, Projects (history/imports), Integrations (Ollama/keys/mesh), Security (policy/findings/edge), Audit (chain/proof/bundle) (`components/`)
+- [x] T-106 Design system: dark mission control, hairline panels, one amber accent, dense mono evidence, responsive rail (`app/globals.css`)
+- [x] T-107 Static export config; remove React Flow/mocks; `npm run typecheck` (`next.config.mjs`, `package.json`)
+- [x] T-108 Root all-in-one image + compose app service + optional Ollama profile (`Dockerfile`, `.dockerignore`, `docker-compose.yml`)
+- [x] T-109 Render Blueprint + single-image GHCR CD with UI/health smoke (`render.yaml`, `.github/workflows/cd.yml`)
+- [x] T-110 README deploy/self-host/Ollama section and contract/decision updates
+- [x] T-111 Verify: ruff, keyless suite, DB suite, `tsc --noEmit`, `npm run build`
+- [~] T-112 Browser end-to-end pass against the local all-in-one app (demo sign-in, run, audit, bundle)
+- [ ] T-113 Build and run the Docker image on a machine with Docker
+- [ ] T-114 Deploy via Render Blueprint and run `scripts/demo_check` against the public URL
+- [ ] T-115 Verify with real keys when available: Supabase/JWKS, Ollama/cloud LLM, Turnstile, R2, edge evidence
+
 ## Archive
 
 (none yet)

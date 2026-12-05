@@ -1,25 +1,401 @@
-import type { FlowEdge, FlowNode, Spec } from './types';
+import type {
+  AnalyzeResult,
+  ApiAction,
+  ApiSlot,
+  ApiTest,
+  AuditOut,
+  AuditVerify,
+  BundleVerify,
+  ChecksOut,
+  DemoToken,
+  Finding,
+  Health,
+  ImportRecord,
+  IsolationCheck,
+  LogOut,
+  MetaConfig,
+  Project,
+  ProofReport,
+  Provider,
+  ProviderKeyResult,
+  ProviderTest,
+  RlsResult,
+  Run,
+  RunNode,
+  ScanResult,
+  SecurityPolicy,
+  SessionUser,
+  SpecBundle,
+  TamperOut,
+  Tenant,
+  UsageSummary,
+} from './types';
 
-const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+const RAW_BASE = process.env.NEXT_PUBLIC_API_URL ?? '';
+export const API_BASE = RAW_BASE.replace(/\/+$/, '');
 
-export interface AnalyzeResult {
-  spec: Spec;
-  graph: { nodes: FlowNode[]; edges: FlowEdge[] };
-  mode: 'live' | 'demo';
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly requestId: string | null;
+  readonly retryAfter: number | null;
+
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    requestId: string | null,
+    retryAfter: number | null,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.requestId = requestId;
+    this.retryAfter = retryAfter;
+  }
 }
 
-export async function analyze(prompt: string): Promise<AnalyzeResult> {
+function retryAfterSeconds(value: string | null): number | null {
+  if (!value) return null;
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds) : null;
+}
+
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  token?: string | null;
+  form?: FormData;
+  signal?: AbortSignal;
+}
+
+async function request(path: string, options: RequestOptions = {}): Promise<Response> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (options.token) headers.Authorization = `Bearer ${options.token}`;
+  return fetch(`${API_BASE}/api${path}`, {
+    method: options.method ?? (options.body !== undefined || options.form ? 'POST' : 'GET'),
+    headers,
+    body: options.form ?? (options.body !== undefined ? JSON.stringify(options.body) : undefined),
+    signal: options.signal,
+    cache: 'no-store',
+  });
+}
+
+async function parseError(response: Response): Promise<ApiError> {
+  let code = 'INTERNAL';
+  let message = `Request failed (${response.status}).`;
+  let requestId: string | null = response.headers.get('x-request-id');
   try {
-    const res = await fetch(`${BASE}/api/analyze`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt }),
-    });
-    if (!res.ok) throw new Error('backend unavailable');
-    const data = await res.json();
-    return { ...data, mode: 'live' };
+    const body = (await response.json()) as {
+      error?: { code?: string; message?: string; request_id?: string };
+      detail?: unknown;
+    };
+    if (body.error) {
+      code = body.error.code ?? code;
+      message = body.error.message ?? message;
+      requestId = body.error.request_id ?? requestId;
+    } else if (typeof body.detail === 'string') {
+      message = body.detail;
+    } else if (Array.isArray(body.detail)) {
+      const first = body.detail[0] as { msg?: string } | undefined;
+      code = 'VALIDATION';
+      message = first?.msg ?? message;
+    }
   } catch {
-    const { initialRun } = await import('./mock');
-    return initialRun(prompt);
+    // Non-JSON error body (proxy or static host). Keep the status message.
   }
+  return new ApiError(
+    response.status,
+    code,
+    message,
+    requestId,
+    retryAfterSeconds(response.headers.get('retry-after')),
+  );
+}
+
+async function asJson<T>(response: Response): Promise<T> {
+  if (!response.ok) throw await parseError(response);
+  return (await response.json()) as T;
+}
+
+export type RunAction = 'pause' | 'resume' | 'cancel' | 'approve' | 'reject' | 'retry';
+
+export const api = {
+  base: API_BASE,
+
+  health(): Promise<Health> {
+    return request('/health').then(asJson<Health>);
+  },
+
+  meta(): Promise<MetaConfig> {
+    return request('/meta/config').then(asJson<MetaConfig>);
+  },
+
+  demoToken(clientId: string): Promise<DemoToken> {
+    return request('/auth/demo-token', {
+      method: 'POST',
+      body: { client_id: clientId },
+    }).then(asJson<DemoToken>);
+  },
+
+  me(token: string): Promise<SessionUser> {
+    return request('/auth/me', { token }).then(asJson<SessionUser>);
+  },
+
+  tenant(token: string): Promise<Tenant> {
+    return request('/tenants/current', { token }).then(asJson<Tenant>);
+  },
+
+  projects(token: string): Promise<Project[]> {
+    return request('/projects', { token }).then(asJson<Project[]>);
+  },
+
+  createProject(token: string, name: string, template?: string | null): Promise<Project> {
+    return request('/projects', {
+      token,
+      method: 'POST',
+      body: { name, template: template ?? null },
+    }).then(asJson<Project>);
+  },
+
+  deleteProject(token: string, projectId: string): Promise<{ deleted: boolean }> {
+    return request(`/projects/${projectId}`, { token, method: 'DELETE' }).then(
+      asJson<{ deleted: boolean }>,
+    );
+  },
+
+  spec(token: string, projectId: string): Promise<SpecBundle> {
+    return request(`/spec/${projectId}`, { token }).then(asJson<SpecBundle>);
+  },
+
+  generateSpec(
+    token: string,
+    body: {
+      brief: string;
+      project_id?: string;
+      template?: string | null;
+      answers?: Record<string, string>;
+      constraints?: string | null;
+    },
+  ): Promise<SpecBundle> {
+    return request('/spec/generate', { token, body }).then(asJson<SpecBundle>);
+  },
+
+  checks(token: string, projectId: string): Promise<ChecksOut> {
+    return request(`/spec/${projectId}/checks`, { token }).then(asJson<ChecksOut>);
+  },
+
+  runs(token: string, projectId?: string): Promise<Run[]> {
+    const query = projectId
+      ? `?project_id=${encodeURIComponent(projectId)}&limit=20`
+      : '?limit=20';
+    return request(`/runs${query}`, { token }).then(asJson<Run[]>);
+  },
+
+  createRun(
+    token: string,
+    body: { project_id: string; brief: string; template?: string | null; mode?: string },
+  ): Promise<{ run_id: string }> {
+    return request('/runs', { token, body }).then(asJson<{ run_id: string }>);
+  },
+
+  run(token: string, runId: string): Promise<Run> {
+    return request(`/runs/${runId}`, { token }).then(asJson<Run>);
+  },
+
+  nodes(token: string, runId: string): Promise<RunNode[]> {
+    return request(`/runs/${runId}/nodes`, { token }).then(asJson<RunNode[]>);
+  },
+
+  log(token: string, runId: string, afterSeq = 0): Promise<LogOut> {
+    return request(`/runs/${runId}/log?after_seq=${afterSeq}`, { token }).then(
+      asJson<LogOut>,
+    );
+  },
+
+  action(token: string, runId: string, action: RunAction, reason?: string): Promise<Run> {
+    return request(`/runs/${runId}/actions`, {
+      token,
+      method: 'POST',
+      body: { action, reason: reason ?? null },
+    }).then(asJson<Run>);
+  },
+
+  proof(token: string, runId: string): Promise<ProofReport> {
+    return request(`/runs/${runId}/proof`, { token }).then(asJson<ProofReport>);
+  },
+
+  audit(token: string, runId: string): Promise<AuditOut> {
+    return request(`/runs/${runId}/audit`, { token }).then(asJson<AuditOut>);
+  },
+
+  verifyAudit(token: string, runId: string): Promise<AuditVerify> {
+    return request(`/runs/${runId}/audit/verify`, { token, method: 'POST' }).then(
+      asJson<AuditVerify>,
+    );
+  },
+
+  tamperAudit(token: string, runId: string, restore: boolean): Promise<TamperOut> {
+    return request(`/runs/${runId}/audit/tamper`, {
+      token,
+      method: 'POST',
+      body: { restore },
+    }).then(asJson<TamperOut>);
+  },
+
+  findings(token: string, runId: string): Promise<Finding[]> {
+    return request(`/runs/${runId}/security/findings`, { token }).then(
+      asJson<Finding[]>,
+    );
+  },
+
+  scan(token: string, runId: string): Promise<ScanResult> {
+    return request(`/runs/${runId}/security/scan`, {
+      token,
+      method: 'POST',
+      body: { scope: 'run' },
+    }).then(asJson<ScanResult>);
+  },
+
+  policy(token: string): Promise<SecurityPolicy> {
+    return request('/security/policy', { token }).then(asJson<SecurityPolicy>);
+  },
+
+  isolationCheck(token: string): Promise<IsolationCheck> {
+    return request('/security/isolation-check', { token }).then(
+      asJson<IsolationCheck>,
+    );
+  },
+
+  rlsTest(token: string): Promise<RlsResult> {
+    return request('/security/rls-test', { token, method: 'POST', body: {} }).then(
+      asJson<RlsResult>,
+    );
+  },
+
+  providers(token: string): Promise<Provider[]> {
+    return request('/providers', { token }).then(asJson<Provider[]>);
+  },
+
+  usage(token: string): Promise<UsageSummary> {
+    return request('/providers/usage?period=30d', { token }).then(
+      asJson<UsageSummary>,
+    );
+  },
+
+  testProvider(token: string, name: string): Promise<ProviderTest> {
+    return request(`/providers/${encodeURIComponent(name)}/test`, {
+      token,
+      method: 'POST',
+    }).then(asJson<ProviderTest>);
+  },
+
+  saveProviderKey(token: string, name: string, key: string): Promise<ProviderKeyResult> {
+    return request(`/providers/${encodeURIComponent(name)}/key`, {
+      token,
+      method: 'POST',
+      body: { key },
+    }).then(asJson<ProviderKeyResult>);
+  },
+
+  deleteProviderKey(token: string, name: string): Promise<{ revoked: boolean }> {
+    return request(`/providers/${encodeURIComponent(name)}/key`, {
+      token,
+      method: 'DELETE',
+    }).then(asJson<{ revoked: boolean }>);
+  },
+
+  apis(token: string): Promise<ApiSlot[]> {
+    return request('/apis', { token }).then(asJson<ApiSlot[]>);
+  },
+
+  testApi(token: string, name: string): Promise<ApiTest> {
+    return request(`/apis/${encodeURIComponent(name)}/test`, {
+      token,
+      method: 'POST',
+    }).then(asJson<ApiTest>);
+  },
+
+  killApi(token: string, name: string): Promise<ApiAction> {
+    return request(`/apis/${encodeURIComponent(name)}/kill`, {
+      token,
+      method: 'POST',
+    }).then(asJson<ApiAction>);
+  },
+
+  restoreApi(token: string, name: string): Promise<ApiAction> {
+    return request(`/apis/${encodeURIComponent(name)}/restore`, {
+      token,
+      method: 'POST',
+    }).then(asJson<ApiAction>);
+  },
+
+  async bundle(token: string, runId: string): Promise<{ blob: Blob; sha: string | null }> {
+    const response = await request(`/runs/${runId}/bundle`, { token });
+    if (!response.ok) throw await parseError(response);
+    return {
+      blob: await response.blob(),
+      sha: response.headers.get('x-bundle-sha256'),
+    };
+  },
+
+  verifyBundle(token: string, file: File): Promise<BundleVerify> {
+    const form = new FormData();
+    form.append('file', file);
+    return request('/bundles/verify', { token, form }).then(asJson<BundleVerify>);
+  },
+
+  analyze(prompt: string): Promise<AnalyzeResult> {
+    return request('/analyze', { method: 'POST', body: { prompt } }).then(
+      asJson<AnalyzeResult>,
+    );
+  },
+
+  imports(token: string, projectId: string): Promise<ImportRecord[]> {
+    return request(`/projects/${projectId}/imports`, { token }).then(
+      asJson<ImportRecord[]>,
+    );
+  },
+
+  uploadImport(token: string, projectId: string, file: File): Promise<ImportRecord> {
+    const form = new FormData();
+    form.append('file', file);
+    return request(`/projects/${projectId}/imports/upload`, { token, form }).then(
+      asJson<ImportRecord>,
+    );
+  },
+
+  githubImport(
+    token: string,
+    projectId: string,
+    url: string,
+    ref?: string,
+  ): Promise<ImportRecord> {
+    return request(`/projects/${projectId}/imports/github`, {
+      token,
+      method: 'POST',
+      body: { url, ref: ref || null },
+    }).then(asJson<ImportRecord>);
+  },
+};
+
+export function shortId(value: string | null | undefined, length = 8): string {
+  if (!value) return '--------';
+  return value.replace(/-/g, '').slice(0, length);
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 429 && error.retryAfter) {
+      return `${error.message} Retry in ${error.retryAfter}s.`;
+    }
+    if (error.status === 503) {
+      return `${error.message} The zero-key preview is still available.`;
+    }
+    return error.message;
+  }
+  if (error instanceof Error) return error.message;
+  return 'Something went wrong.';
 }

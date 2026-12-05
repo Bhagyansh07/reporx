@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     # --- identity -------------------------------------------------------
     app_name: str = "RepoRx API"
-    app_version: str = "0.14.0"
+    app_version: str = "0.15.0"
     app_env: str = "local"
     demo_mode: bool = True
     api_prefix: str = "/api"
@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     cors_origins: str = "http://localhost:3000"
     request_timeout_seconds: int = 30
+    # Optional built UI directory. When present the API serves the static
+    # Next.js export, so one container/URL is the whole product.
+    frontend_dir: str | None = None
 
     # --- database -------------------------------------------------------
     database_url: str | None = None
@@ -44,6 +47,8 @@ class Settings(BaseSettings):
     supabase_anon_key: str | None = None
     supabase_service_role_key: str | None = None
     supabase_jwt_secret: str | None = None
+    # Demo sign-in token lifetime. Stable per-browser identity, no secrets.
+    demo_token_ttl_seconds: int = 43200
 
     # --- queue / worker -------------------------------------------------
     upstash_redis_url: str | None = None
@@ -85,6 +90,30 @@ class Settings(BaseSettings):
     resend_api_key: str | None = None
     vercel_token: str | None = None
     ollama_base_url: str = "http://localhost:11434"
+
+    # --- real LLM (Milestone 10) ----------------------------------------
+    # auto | cloud | ollama | template. `auto` tries Ollama, then cloud keys.
+    llm_mode: str = "auto"
+    llm_live: bool = True
+    llm_timeout_seconds: float = 60.0
+    llm_max_tokens: int = 1400
+    ollama_model: str = "llama3.2:3b"
+
+    # --- real sandbox (Milestone 10) ------------------------------------
+    # auto | docker | wandbox | piston | none
+    sandbox_provider: str = "auto"
+    sandbox_timeout_seconds: int = 90
+    sandbox_max_files: int = 30
+    sandbox_max_bytes: int = 262144
+    sandbox_wandbox_enabled: bool = True
+    sandbox_piston_base_url: str | None = None
+
+    # --- real scanners / registry (Milestone 10) ------------------------
+    scanners_live: bool = True
+    gitleaks_path: str | None = None
+    semgrep_path: str | None = None
+    registry_live: bool = True
+    registry_timeout_seconds: float = 8.0
 
     # --- observability --------------------------------------------------
     sentry_dsn: str | None = None
