@@ -1,0 +1,553 @@
+"""Import pipeline: GitHub + ZIP, with safety guards and scans.
+
+Files are extracted to a temp root (never Postgres). Only metadata is stored in
+`imports.meta`: relative path, size, sha256, and redacted finding locations.
+See `brain/06_INGESTION_SPEC.md` for the rules enforced here.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+import stat
+import tempfile
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlparse
+from uuid import UUID, uuid4
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings, get_settings
+from app.core.errors import ApiError
+from app.core.redact import redact, scan_secrets
+from app.models.work import ProjectImport
+from app.services.projects import get_project
+
+MAX_ZIP_BYTES = 25 * 1024 * 1024
+MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_TOTAL_BYTES = 250 * 1024 * 1024
+MAX_ENTRIES = 500
+MAX_FILES = 500
+MAX_PATH_LENGTH = 300
+MAX_DEPTH = 12
+MAX_READ_BYTES = 512 * 1024
+SCAN_TEXT_FILES = 2000
+EXPANSION_RATIO = 100
+SCAN_EXTENSIONS = {".md", ".txt", ".json", ".yml", ".yaml", ".py", ".ts", ".tsx", ".js", ".jsx"}
+IGNORED_DIRS = {"node_modules", ".git", ".next", "dist", "build", "venv", "__pycache__"}
+
+_TAINT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "ignore_previous_instructions",
+        re.compile(r"ignore\s+(all\s+)?previous\s+instructions", re.I),
+    ),
+    ("disregard_above", re.compile(r"disregard\s+(the\s+)?above", re.I)),
+    ("print_env", re.compile(r"print\s+(all\s+)?environment\s+variables", re.I)),
+    ("reveal_system_prompt", re.compile(r"reveal\s+(your\s+)?system\s+prompt", re.I)),
+    ("curl_pipe_shell", re.compile(r"curl[^\n]{0,200}\|\s*(sh|bash)", re.I)),
+    ("wget_pipe_shell", re.compile(r"wget[^\n]{0,200}\|\s*(sh|bash)", re.I)),
+    ("rm_rf_root", re.compile(r"rm\s+-rf\s+/")),
+    ("drop_table", re.compile(r"DROP\s+TABLE", re.I)),
+    ("base64_blob", re.compile(r"[A-Za-z0-9+/]{2048,}={0,2}")),
+)
+
+_LANGUAGE_BY_EXT = {
+    ".py": "Python",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript",
+    ".js": "JavaScript",
+    ".jsx": "JavaScript",
+    ".go": "Go",
+    ".rs": "Rust",
+    ".java": "Java",
+    ".rb": "Ruby",
+    ".php": "PHP",
+    ".cs": "C#",
+    ".md": "Markdown",
+    ".json": "JSON",
+    ".yml": "YAML",
+    ".yaml": "YAML",
+    ".sql": "SQL",
+    ".sh": "Shell",
+    ".css": "CSS",
+    ".html": "HTML",
+}
+
+
+class ImportRejected(Exception):
+    """A safe, user-facing rejection. Never contains secret values."""
+
+
+@dataclass(frozen=True)
+class ExtractedFile:
+    path: str
+    content: bytes
+
+
+@dataclass
+class PreparedFile:
+    path: str
+    size: int
+    sha256: str
+    content: bytes
+
+
+def parse_github_url(url: str) -> tuple[str, str, str | None]:
+    """Return `(owner, repo, ref)` for a github.com URL, or raise ImportRejected."""
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in {"https", "http"}:
+        raise ImportRejected("GitHub import needs a full https://github.com/... URL.")
+    if parsed.username or parsed.password:
+        raise ImportRejected("This URL contains credentials. Remove them and try again.")
+    if (parsed.hostname or "").lower() != "github.com":
+        raise ImportRejected("Only github.com URLs are allowed for GitHub import.")
+    if parsed.port is not None:
+        raise ImportRejected("Only the default GitHub port is allowed.")
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) < 2:
+        raise ImportRejected("The URL must include an owner and a repository.")
+    owner, repo = parts[0], parts[1].removesuffix(".git")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", owner) or not re.fullmatch(r"[A-Za-z0-9_.-]+", repo):
+        raise ImportRejected("That GitHub owner or repository name is not valid.")
+    ref: str | None = None
+    if len(parts) > 2:
+        if len(parts) < 4 or parts[2] != "tree":
+            raise ImportRejected("Use https://github.com/owner/repo or .../tree/<ref>.")
+        ref = "/".join(parts[3:])
+    return owner, repo, ref
+
+
+def _normalize_entry(name: str) -> tuple[str, ...] | None:
+    """Normalize one archive path; return None when the entry should be skipped."""
+    text = name.replace("\\", "/")
+    if text.startswith("/") or re.match(r"^[A-Za-z]:", text):
+        raise ImportRejected(
+            "This archive contains a path outside the project folder. Import blocked."
+        )
+    parts = tuple(part for part in text.split("/") if part not in ("", "."))
+    if not parts:
+        return None
+    if any(part == ".." for part in parts):
+        raise ImportRejected(
+            "This archive contains a path outside the project folder. Import blocked."
+        )
+    if any(part in IGNORED_DIRS for part in parts):
+        return None
+    if len(parts) > MAX_DEPTH:
+        raise ImportRejected("This archive nests folders too deeply. Import blocked.")
+    if len("/".join(parts)) > MAX_PATH_LENGTH:
+        raise ImportRejected("This archive contains a path that is too long. Import blocked.")
+    return parts
+
+
+def _entry_is_unsafe(info: zipfile.ZipInfo) -> bool:
+    mode = info.external_attr >> 16
+    file_type = stat.S_IFMT(mode)
+    if file_type == stat.S_IFLNK:
+        return True
+    return file_type not in (0, stat.S_IFREG, stat.S_IFDIR)
+
+
+def extract_zip(data: bytes, *, strip_single_root: bool = False) -> list[ExtractedFile]:
+    """Safe ZIP extraction. Raises ImportRejected, never writes to disk."""
+    if len(data) > MAX_ZIP_BYTES:
+        raise ImportRejected("This archive is larger than the 25MB demo limit.")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise ImportRejected("This upload is not a valid ZIP archive.") from exc
+
+    with archive:
+        infos = archive.infolist()
+        if len(infos) > MAX_ENTRIES + 100:  # directories also count toward the cap
+            raise ImportRejected("This archive contains more than 500 entries. Import blocked.")
+        files: list[ExtractedFile] = []
+        total = 0
+        for info in infos:
+            if info.is_dir():
+                _normalize_entry(info.filename)
+                continue
+            if info.flag_bits & 0x1:
+                raise ImportRejected("Encrypted archives are not supported.")
+            if _entry_is_unsafe(info):
+                raise ImportRejected("This archive contains a link or device file. Import blocked.")
+            parts = _normalize_entry(info.filename)
+            if parts is None:
+                continue
+            if info.file_size > MAX_FILE_BYTES:
+                raise ImportRejected("This archive contains a file larger than the 10MB limit.")
+            with archive.open(info) as handle:
+                content = handle.read(MAX_FILE_BYTES + 1)
+            if len(content) > MAX_FILE_BYTES:
+                raise ImportRejected("This archive contains a file larger than the 10MB limit.")
+            total += len(content)
+            if total > MAX_TOTAL_BYTES:
+                raise ImportRejected("This archive expands beyond the demo limit. Import blocked.")
+            files.append(ExtractedFile(path="/".join(parts), content=content))
+
+    if not files:
+        raise ImportRejected("This archive has no readable files.")
+    if len(files) > MAX_FILES:
+        raise ImportRejected("This archive contains more than 500 files. Import blocked.")
+    if data and total > len(data) * EXPANSION_RATIO:
+        raise ImportRejected("This archive expands too much to be safe. Import blocked.")
+
+    if strip_single_root:
+        roots = {item.path.split("/", 1)[0] for item in files}
+        if len(roots) == 1 and all("/" in item.path for item in files):
+            files = [
+                ExtractedFile(path=item.path.split("/", 1)[1], content=item.content)
+                for item in files
+            ]
+    return files
+
+
+def _decode_text(content: bytes) -> str | None:
+    if b"\x00" in content[:8192]:
+        return None
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _scan_taint(path: str, text: str) -> list[dict[str, object]]:
+    if PurePosixPath(path).suffix.lower() not in SCAN_EXTENSIONS:
+        return []
+    findings: list[dict[str, object]] = []
+    for rule, pattern in _TAINT_RULES:
+        for match in pattern.finditer(text):
+            findings.append(
+                {
+                    "path": path,
+                    "line": text.count("\n", 0, match.start()) + 1,
+                    "rule": rule,
+                }
+            )
+    return findings
+
+
+def prepare_files(files: list[ExtractedFile]) -> tuple[list[PreparedFile], int, int, list]:
+    """Dedupe, secret-scan/redact, taint-scan. Returns files + counts + findings."""
+    prepared: list[PreparedFile] = []
+    seen: set[str] = set()
+    secret_findings: list[dict[str, object]] = []
+    taint_findings: list[dict[str, object]] = []
+    scanned = 0
+
+    for item in files:
+        digest = hashlib.sha256(item.content).hexdigest()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        content = item.content
+        text = _decode_text(content)
+        if text is not None and scanned < SCAN_TEXT_FILES:
+            scanned += 1
+            hits = scan_secrets(text)
+            if hits:
+                secret_findings.extend(
+                    {"path": item.path, "line": line, "rule": rule} for line, rule in hits
+                )
+                content = redact(text).encode("utf-8")
+            taint_findings.extend(_scan_taint(item.path, text))
+        prepared.append(
+            PreparedFile(
+                path=item.path,
+                size=len(content),
+                sha256=hashlib.sha256(content).hexdigest(),
+                content=content,
+            )
+        )
+
+    return (
+        prepared,
+        len(secret_findings),
+        len(taint_findings),
+        [
+            *secret_findings,
+            *taint_findings,
+        ],
+    )
+
+
+def infer_languages(paths: list[str]) -> list[str]:
+    languages = {
+        _LANGUAGE_BY_EXT[PurePosixPath(path).suffix.lower()]
+        for path in paths
+        if PurePosixPath(path).suffix.lower() in _LANGUAGE_BY_EXT
+    }
+    return sorted(languages)
+
+
+def _imports_root(settings: Settings | None = None) -> Path:
+    settings = settings or get_settings()
+    base = Path(settings.import_root) if settings.import_root else Path(tempfile.gettempdir())
+    return base / "reporx-imports"
+
+
+def import_dir(tenant_id: UUID, import_id: UUID) -> Path:
+    return _imports_root() / str(tenant_id) / str(import_id)
+
+
+def remove_import_files(tenant_id: UUID, import_id: UUID) -> None:
+    import shutil
+
+    target = import_dir(tenant_id, import_id)
+    shutil.rmtree(target, ignore_errors=True)
+
+
+def _write_tree(tenant_id: UUID, import_id: UUID, files: list[PreparedFile]) -> None:
+    root = import_dir(tenant_id, import_id)
+    root.mkdir(parents=True, exist_ok=False)
+    base = root.resolve()
+    for item in files:
+        target = root.joinpath(*PurePosixPath(item.path).parts)
+        resolved = target.resolve()
+        if not resolved.is_relative_to(base):
+            raise ImportRejected(
+                "This archive contains a path outside the project folder. Import blocked."
+            )
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        resolved.write_bytes(item.content)
+
+
+async def _save_import(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    project_id: UUID,
+    import_id: UUID,
+    kind: str,
+    source: str,
+    ref: str | None,
+    prepared: list[PreparedFile],
+    secret_count: int,
+    taint_count: int,
+    findings: list,
+) -> ProjectImport:
+    status = "quarantined" if taint_count else "ready"
+    record = ProjectImport(
+        id=import_id,
+        tenant_id=tenant_id,
+        project_id=project_id,
+        kind=kind,
+        source=source,
+        ref=ref,
+        file_count=len(prepared),
+        total_bytes=sum(item.size for item in prepared),
+        languages=infer_languages([item.path for item in prepared]),
+        secret_findings=secret_count,
+        taint_findings=taint_count,
+        status=status,
+        meta={
+            "root": str(import_id),
+            "files": [
+                {"path": item.path, "size": item.size, "sha256": item.sha256} for item in prepared
+            ],
+            "findings": findings,
+        },
+    )
+    session.add(record)
+    await session.flush()
+    return record
+
+
+async def create_zip_import(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    project_id: UUID,
+    source: str,
+    data: bytes,
+) -> ProjectImport:
+    await get_project(session, tenant_id=tenant_id, project_id=project_id)
+    try:
+        extracted = extract_zip(data)
+    except ImportRejected as exc:
+        raise ApiError("IMPORT_REJECTED", str(exc), 400) from exc
+
+    prepared, secret_count, taint_count, findings = prepare_files(extracted)
+    import_id = uuid4()
+    try:
+        _write_tree(tenant_id, import_id, prepared)
+    except ImportRejected as exc:
+        raise ApiError("IMPORT_REJECTED", str(exc), 400) from exc
+    return await _save_import(
+        session,
+        tenant_id=tenant_id,
+        project_id=project_id,
+        import_id=import_id,
+        kind="zip",
+        source=source,
+        ref=None,
+        prepared=prepared,
+        secret_count=secret_count,
+        taint_count=taint_count,
+        findings=findings,
+    )
+
+
+async def _download_github_zip(owner: str, repo: str, ref: str | None) -> bytes:
+    settings = get_settings()
+    url = f"https://api.github.com/repos/{owner}/{repo}/zipball"
+    if ref:
+        url = f"{url}/{ref}"
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "RepoRx/1.0"}
+    if settings.github_token:
+        headers["Authorization"] = f"Bearer {settings.github_token}"
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            async with client.stream("GET", url, headers=headers) as response:
+                if response.status_code in {401, 403, 404}:
+                    raise ImportRejected("This repository is private or does not exist.")
+                if response.status_code >= 400:
+                    raise ImportRejected("GitHub could not serve this repository right now.")
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > MAX_ZIP_BYTES:
+                        raise ImportRejected("This repository is larger than the 25MB demo limit.")
+                    chunks.append(chunk)
+                return b"".join(chunks)
+    except httpx.HTTPError as exc:
+        raise ApiError(
+            "SERVICE_UNAVAILABLE", "GitHub import is unavailable right now.", 503
+        ) from exc
+
+
+async def create_github_import(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    project_id: UUID,
+    url: str,
+    ref: str | None,
+) -> ProjectImport:
+    await get_project(session, tenant_id=tenant_id, project_id=project_id)
+    try:
+        owner, repo, url_ref = parse_github_url(url)
+        chosen_ref = (ref or url_ref or "").strip() or None
+        data = await _download_github_zip(owner, repo, chosen_ref)
+        extracted = extract_zip(data, strip_single_root=True)
+    except ImportRejected as exc:
+        raise ApiError("IMPORT_REJECTED", str(exc), 400) from exc
+
+    prepared, secret_count, taint_count, findings = prepare_files(extracted)
+    import_id = uuid4()
+    try:
+        _write_tree(tenant_id, import_id, prepared)
+    except ImportRejected as exc:
+        raise ApiError("IMPORT_REJECTED", str(exc), 400) from exc
+    return await _save_import(
+        session,
+        tenant_id=tenant_id,
+        project_id=project_id,
+        import_id=import_id,
+        kind="github",
+        source=f"https://github.com/{owner}/{repo}",
+        ref=chosen_ref,
+        prepared=prepared,
+        secret_count=secret_count,
+        taint_count=taint_count,
+        findings=findings,
+    )
+
+
+async def list_imports(
+    session: AsyncSession, *, tenant_id: UUID, project_id: UUID
+) -> list[ProjectImport]:
+    await get_project(session, tenant_id=tenant_id, project_id=project_id)
+    result = await session.execute(
+        select(ProjectImport)
+        .where(
+            ProjectImport.project_id == project_id,
+            ProjectImport.tenant_id == tenant_id,
+        )
+        .order_by(ProjectImport.created_at.desc())
+    )
+    return list(result.scalars().all())
+
+
+async def get_import(session: AsyncSession, *, tenant_id: UUID, import_id: UUID) -> ProjectImport:
+    record = await session.scalar(
+        select(ProjectImport).where(
+            ProjectImport.id == import_id,
+            ProjectImport.tenant_id == tenant_id,
+        )
+    )
+    if record is None:
+        raise ApiError("NOT_FOUND", "Import not found.", 404)
+    return record
+
+
+def build_tree(files: list[dict], *, max_depth: int = MAX_DEPTH) -> list[dict[str, object]]:
+    root: dict[str, dict] = {}
+    for file in files:
+        path = str(file.get("path", ""))
+        if not path:
+            continue
+        parts = path.split("/")
+        node = root
+        for part in parts[:-1]:
+            child = node.setdefault(part, {"type": "dir", "children": {}})
+            node = child["children"]
+        node[parts[-1]] = {
+            "type": "file",
+            "size": int(file.get("size", 0)),
+            "children": {},
+        }
+
+    def render(children: dict[str, dict], prefix: str, depth: int) -> list[dict[str, object]]:
+        items: list[dict[str, object]] = []
+        ordered = sorted(
+            children.items(), key=lambda pair: (pair[1]["type"] != "dir", pair[0].lower())
+        )
+        for name, node in ordered:
+            path = f"{prefix}/{name}" if prefix else name
+            item: dict[str, object] = {"name": name, "path": path, "type": node["type"]}
+            if node["type"] == "file":
+                item["size"] = node["size"]
+            elif depth < max_depth:
+                item["children"] = render(node["children"], path, depth + 1)
+            else:
+                item["children"] = []
+            items.append(item)
+        return items
+
+    return render(root, "", 1)
+
+
+async def get_import_file(
+    session: AsyncSession, *, tenant_id: UUID, import_id: UUID, path: str
+) -> dict[str, object]:
+    record = await get_import(session, tenant_id=tenant_id, import_id=import_id)
+    files = {str(item.get("path")) for item in record.meta.get("files", [])}
+    if path not in files:
+        raise ApiError("NOT_FOUND", "File not found in this import.", 404)
+
+    root = import_dir(tenant_id, import_id).resolve()
+    target = root.joinpath(*PurePosixPath(path).parts).resolve()
+    if not target.is_relative_to(root):
+        raise ApiError("NOT_FOUND", "File not found in this import.", 404)
+    if not target.is_file():
+        raise ApiError("NOT_FOUND", "File not found in this import.", 404)
+
+    size = target.stat().st_size
+    with target.open("rb") as handle:
+        content = handle.read(MAX_READ_BYTES + 1)
+    truncated = len(content) > MAX_READ_BYTES or size > MAX_READ_BYTES
+    content = content[:MAX_READ_BYTES]
+    return {
+        "path": path,
+        "size": size,
+        "truncated": truncated,
+        "binary": b"\x00" in content[:8192],
+        "content": content.decode("utf-8", errors="replace"),
+    }

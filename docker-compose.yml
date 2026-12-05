@@ -1,0 +1,61 @@
+# Local parity for CI (brain/12_CICD_GITHUB_ACTIONS.md §9).
+# `docker compose up --build` starts Postgres, Redis and the API on :8000.
+# Frontend keeps running with `npm run dev` on :3000.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: reporx
+      POSTGRES_PASSWORD: reporx
+      POSTGRES_DB: reporx
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reporx -d reporx"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+    environment:
+      APP_ENV: local
+      DEMO_MODE: "true"
+      CORS_ORIGINS: http://localhost:3000
+      DATABASE_URL: postgresql://reporx:reporx@db:5432/reporx
+      UPSTASH_REDIS_URL: redis://redis:6379
+      WORKER_INLINE: "true"
+      RATE_LIMIT_ENABLED: "true"
+      PROVIDER_KEY_SECRET: ${PROVIDER_KEY_SECRET:-}
+      BUNDLE_SIGNING_KEY: ${BUNDLE_SIGNING_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
+      CLOUDFLARE_AI_GATEWAY_URL: ${CLOUDFLARE_AI_GATEWAY_URL:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:

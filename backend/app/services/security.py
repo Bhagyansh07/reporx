@@ -1,0 +1,912 @@
+"""Security gate: secret scan, SAST, dependency verdicts, RLS and policy.
+
+Everything here is deterministic and keyless. Findings are produced from the
+imported fixture tree (real file contents) or reported as an empty scan, never
+invented. External scanners are not installed in the demo, so every response
+is labelled `simulated` instead of pretending Semgrep ran.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import PurePosixPath
+from uuid import UUID
+
+from sqlalchemy import case, delete, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import ApiError
+from app.core.redact import SECRET_RULE_NAMES, redact
+from app.models.run import RunNode
+from app.models.security import Scan, SecurityFinding, SecurityPolicy
+from app.models.work import ProjectImport
+from app.services.imports import import_dir
+from app.services.runs import append_event, get_run, list_nodes
+
+MAX_SCAN_FINDINGS = 500
+MAX_SCAN_FILES = 500
+MAX_SCAN_BYTES = 512 * 1024
+
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+
+SAST_EXTENSIONS = {".py", ".js", ".jsx", ".ts", ".tsx"}
+SAST_RULES: tuple[tuple[str, str, str, tuple[str, ...], re.Pattern[str], str], ...] = (
+    (
+        "semgrep",
+        "high",
+        "python-eval",
+        (".py",),
+        re.compile(r"\b(eval|exec)\s*\("),
+        "Dynamic code execution on untrusted input.",
+    ),
+    (
+        "semgrep",
+        "high",
+        "python-subprocess-shell",
+        (".py",),
+        re.compile(r"subprocess\.(run|call|Popen)\([^\n]*shell\s*=\s*True"),
+        "Subprocess invoked with shell=True.",
+    ),
+    (
+        "semgrep",
+        "high",
+        "python-fstring-sql",
+        (".py",),
+        re.compile(r"execute\s*\(\s*f[\"']"),
+        "SQL statement built with an f-string.",
+    ),
+    (
+        "semgrep",
+        "medium",
+        "python-pickle-loads",
+        (".py",),
+        re.compile(r"pickle\.loads?\s*\("),
+        "Unsafe pickle deserialization.",
+    ),
+    (
+        "semgrep",
+        "medium",
+        "python-yaml-load",
+        (".py",),
+        re.compile(r"yaml\.load\s*\([^)]*\)"),
+        "yaml.load without an explicit safe loader.",
+    ),
+    (
+        "semgrep",
+        "low",
+        "flask-debug",
+        (".py",),
+        re.compile(r"\bdebug\s*=\s*True"),
+        "Debug mode enabled in application code.",
+    ),
+    (
+        "semgrep",
+        "high",
+        "js-dangerous-html",
+        (".js", ".jsx", ".ts", ".tsx"),
+        re.compile(r"dangerouslySetInnerHTML"),
+        "Raw HTML sink can inject script.",
+    ),
+    (
+        "semgrep",
+        "high",
+        "js-child-process",
+        (".js", ".jsx", ".ts", ".tsx"),
+        re.compile(r"child_process\.(exec|execSync)\s*\("),
+        "Shell command executed from application code.",
+    ),
+    (
+        "semgrep",
+        "high",
+        "js-eval",
+        (".js", ".jsx", ".ts", ".tsx"),
+        re.compile(r"\b(eval|new\s+Function)\s*\("),
+        "Dynamic code execution in JavaScript.",
+    ),
+    (
+        "semgrep",
+        "medium",
+        "js-token-localstorage",
+        (".js", ".jsx", ".ts", ".tsx"),
+        re.compile(r"localStorage\.setItem\([^)]*token", re.I),
+        "Auth token persisted in localStorage.",
+    ),
+)
+
+RLS_TABLES: tuple[str, ...] = (
+    "memberships",
+    "projects",
+    "imports",
+    "spec_documents",
+    "constitution_rules",
+    "runs",
+    "run_nodes",
+    "run_events",
+    "approvals",
+    "security_findings",
+    "scans",
+    "dependency_verdicts",
+    "provider_keys",
+    "llm_usage",
+    "api_slots",
+    "api_calls",
+    "audit_events",
+    "proof_reports",
+    "bundles",
+    "security_policies",
+)
+
+DEFAULT_EGRESS_ALLOWLIST = [
+    "api.github.com",
+    "registry.npmjs.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+]
+DEFAULT_SCAN_POLICY: dict[str, object] = {
+    "sast": "p/owasp-top-ten,p/javascript,p/python",
+    "secrets": True,
+    "dependencies": True,
+    "rls": True,
+    "max_findings": MAX_SCAN_FINDINGS,
+    "block_severities": ["critical", "high"],
+}
+DEFAULT_APPROVAL_RULES: dict[str, object] = {
+    "network_egress": True,
+    "destructive_file_ops": True,
+    "deploy": True,
+    "policy_change": True,
+    "key_add_remove": True,
+}
+
+_POLICY_RULES_KEYS = {
+    "network_egress",
+    "destructive_file_ops",
+    "deploy",
+    "policy_change",
+    "key_add_remove",
+}
+_SCAN_POLICY_KEYS = {"sast", "secrets", "dependencies", "rls", "max_findings", "block_severities"}
+_HOST_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+_SCHEMA_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+_NPM_NAME_RE = re.compile(r"^(?:@[a-z0-9-~][a-z0-9-._~]*/)?[a-z0-9-~][a-z0-9-._~]*$")
+_PYPI_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
+
+_NPM_POPULAR = frozenset(
+    """
+    react react-dom next vue nuxt svelte express fastify koa axios fetch node-fetch
+    lodash underscore moment dayjs zod yup jest vitest mocha playwright eslint prettier
+    typescript webpack vite rollup esbuild tailwindcss postcss sass @types/node
+    @types/react @types/express socket.io prisma @prisma/client sequelize mongoose
+    pg mysql2 redis ioredis jsonwebtoken bcrypt bcryptjs passport cors helmet dotenv
+    uuid nanoid commander yargs chalk debug ws graphql apollo-server rxjs
+    """.split()
+)
+_PYPI_POPULAR = frozenset(
+    """
+    requests httpx urllib3 flask django fastapi starlette pydantic uvicorn gunicorn
+    sqlalchemy alembic psycopg psycopg2 asyncpg redis celery pytest pytest-asyncio
+    ruff black mypy isort numpy pandas scipy scikit-learn matplotlib boto3 botocore
+    pyyaml python-dotenv click typer rich jinja2 markupsafe cryptography bcrypt passlib
+    python-jose pyjwt authlib openai anthropic langchain tiktoken tqdm pillow
+    """.split()
+)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass
+class FindingDraft:
+    scanner: str
+    severity: str
+    rule: str
+    file: str | None
+    line: int | None
+    snippet: str | None
+    message: str
+    node_key: str
+    meta: dict[str, object] = field(default_factory=dict)
+
+
+def _node_for_path(path: str) -> str:
+    parts = PurePosixPath(path).parts
+    lower = {part.lower() for part in parts}
+    if parts and parts[0] in {"api", "routes", "server"}:
+        return "api"
+    if parts and parts[0] in {"ui", "web", "components", "pages", "app", "src"}:
+        if lower & {"migrations", "models", "db", "schema"}:
+            return "schema"
+        return "ui"
+    if lower & {"migrations", "models", "db", "schema", "alembic"}:
+        return "schema"
+    if lower & {"tests", "test", "__tests__", "spec"}:
+        return "test"
+    if lower & {"scripts", "build", "infra", ".github", "docker"}:
+        return "build"
+    return "security_gate"
+
+
+async def _latest_import(
+    session: AsyncSession, *, tenant_id: UUID, project_id: UUID
+) -> ProjectImport | None:
+    return await session.scalar(
+        select(ProjectImport)
+        .where(
+            ProjectImport.tenant_id == tenant_id,
+            ProjectImport.project_id == project_id,
+            ProjectImport.status.in_(("ready", "quarantined")),
+        )
+        .order_by(ProjectImport.created_at.desc())
+        .limit(1)
+    )
+
+
+def _secret_drafts(record: ProjectImport) -> list[FindingDraft]:
+    drafts: list[FindingDraft] = []
+    for item in record.meta.get("findings", []) or []:
+        if not isinstance(item, dict):
+            continue
+        rule = str(item.get("rule") or "")
+        path = str(item.get("path") or "") or None
+        line = item.get("line")
+        if rule in SECRET_RULE_NAMES:
+            drafts.append(
+                FindingDraft(
+                    scanner="gitleaks",
+                    severity="critical",
+                    rule=rule,
+                    file=path,
+                    line=int(line) if line else None,
+                    snippet="[REDACTED]",
+                    message=f"Potential {rule.replace('_', ' ')} committed in the import.",
+                    node_key=_node_for_path(path or ""),
+                )
+            )
+        elif rule:
+            drafts.append(
+                FindingDraft(
+                    scanner="semgrep",
+                    severity="high",
+                    rule=f"prompt-injection:{rule}",
+                    file=path,
+                    line=int(line) if line else None,
+                    snippet=None,
+                    message="Imported text tries to change agent instructions; treat as data.",
+                    node_key=_node_for_path(path or ""),
+                )
+            )
+    return drafts
+
+
+def _sast_drafts(tenant_id: UUID, record: ProjectImport) -> list[FindingDraft]:
+    root = import_dir(tenant_id, record.id).resolve()
+    drafts: list[FindingDraft] = []
+    seen: set[tuple[str, int, str, str]] = set()
+    files = list(record.meta.get("files", []) or [])[:MAX_SCAN_FILES]
+    for item in files:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("path") or "")
+        suffix = PurePosixPath(path).suffix.lower()
+        if suffix not in SAST_EXTENSIONS:
+            continue
+        target = root.joinpath(*PurePosixPath(path).parts).resolve()
+        if not target.is_relative_to(root) or not target.is_file():
+            continue
+        try:
+            raw = target.read_bytes()[:MAX_SCAN_BYTES]
+            content = raw.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "\x00" in content[:4096]:
+            continue
+        lines = content.splitlines()
+        for scanner, severity, rule, exts, pattern, message in SAST_RULES:
+            if suffix not in exts:
+                continue
+            for match in pattern.finditer(content):
+                line_no = content.count("\n", 0, match.start()) + 1
+                key = (path, line_no, rule, scanner)
+                if key in seen:
+                    continue
+                seen.add(key)
+                snippet = lines[line_no - 1].strip()[:240] if line_no <= len(lines) else None
+                drafts.append(
+                    FindingDraft(
+                        scanner=scanner,
+                        severity=severity,
+                        rule=rule,
+                        file=path,
+                        line=line_no,
+                        snippet=redact(snippet) if snippet else None,
+                        message=message,
+                        node_key=_node_for_path(path),
+                    )
+                )
+                if len(drafts) >= MAX_SCAN_FINDINGS:
+                    return drafts
+    return drafts
+
+
+def _scan_status(drafts: list[FindingDraft]) -> str:
+    if any(
+        draft.severity in {"critical", "high"} or draft.scanner == "gitleaks" for draft in drafts
+    ):
+        return "blocked"
+    if drafts:
+        return "warn"
+    return "passed"
+
+
+async def scan_run(
+    session: AsyncSession, *, tenant_id: UUID, run_id: UUID, scope: str
+) -> tuple[Scan, list[SecurityFinding], bool]:
+    """Run the keyless gate over the project's latest import. Idempotent."""
+    started = time.perf_counter()
+    run = await get_run(session, tenant_id=tenant_id, run_id=run_id)
+    record = await _latest_import(session, tenant_id=tenant_id, project_id=run.project_id)
+
+    drafts: list[FindingDraft] = []
+    if record is not None:
+        drafts.extend(_secret_drafts(record))
+        drafts.extend(_sast_drafts(tenant_id, record))
+    drafts = drafts[:MAX_SCAN_FINDINGS]
+
+    # A rescan replaces the previous result for this run, so counts stay true.
+    await session.execute(
+        delete(SecurityFinding).where(
+            SecurityFinding.tenant_id == tenant_id,
+            SecurityFinding.run_id == run_id,
+        )
+    )
+    findings: list[SecurityFinding] = []
+    for draft in drafts:
+        finding = SecurityFinding(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            run_id=run_id,
+            node_key=draft.node_key,
+            scanner=draft.scanner,
+            severity=draft.severity,
+            rule=draft.rule,
+            file=draft.file,
+            line=draft.line,
+            snippet=draft.snippet,
+            message=draft.message,
+            status="open",
+            fix_prompt=None,
+        )
+        session.add(finding)
+        findings.append(finding)
+
+    critical = sum(1 for draft in drafts if draft.severity == "critical")
+    high = sum(1 for draft in drafts if draft.severity == "high")
+    medium = sum(1 for draft in drafts if draft.severity == "medium")
+    low = sum(1 for draft in drafts if draft.severity == "low")
+    status = _scan_status(drafts)
+    blocked = status == "blocked"
+    duration_ms = max(1, int((time.perf_counter() - started) * 1000))
+
+    scan = Scan(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        run_id=run_id,
+        scope=scope,
+        status=status,
+        high=critical + high,
+        medium=medium,
+        low=low,
+        duration_ms=duration_ms,
+    )
+    session.add(scan)
+
+    counts: dict[str, int] = {}
+    for draft in drafts:
+        counts[draft.node_key] = counts.get(draft.node_key, 0) + 1
+    for node in await list_nodes(session, tenant_id=tenant_id, run_id=run_id):
+        node.findings_count = counts.get(node.key, 0)
+    gate = await session.scalar(
+        select(RunNode).where(
+            RunNode.tenant_id == tenant_id,
+            RunNode.run_id == run_id,
+            RunNode.key == "security_gate",
+        )
+    )
+    if gate is not None:
+        gate.output = (
+            f"{len(drafts)} findings: {critical} critical, {high} high, {medium} medium, {low} low."
+        )
+        gate.evidence = [
+            *(item for item in (gate.evidence or []) if item.get("source") != "scan"),
+            {
+                "source": "scan",
+                "scan_id": str(scan.id),
+                "scope": scope,
+                "findings": len(drafts),
+                "blocked": blocked,
+                "simulated": True,
+            },
+        ]
+
+    if blocked:
+        run.status = "failed"
+        run.proof_score = 0
+        run.finished_at = run.finished_at or _utcnow()
+
+    await session.flush()
+    await append_event(
+        session,
+        tenant_id=tenant_id,
+        run_id=run_id,
+        event_type="finding",
+        node_key="security_gate",
+        payload={
+            "scan_id": str(scan.id),
+            "scope": scope,
+            "status": status,
+            "findings": len(drafts),
+            "summary": {
+                "critical": critical,
+                "high": high,
+                "medium": medium,
+                "low": low,
+            },
+            "blocked": blocked,
+        },
+    )
+    if blocked:
+        await append_event(
+            session,
+            tenant_id=tenant_id,
+            run_id=run_id,
+            event_type="run",
+            payload={"status": "failed", "reason": "blocking security findings"},
+        )
+    return scan, findings, blocked
+
+
+async def list_findings(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    run_id: UUID,
+    severity: str | None = None,
+) -> list[SecurityFinding]:
+    await get_run(session, tenant_id=tenant_id, run_id=run_id)
+    query = select(SecurityFinding).where(
+        SecurityFinding.tenant_id == tenant_id,
+        SecurityFinding.run_id == run_id,
+    )
+    if severity:
+        query = query.where(SecurityFinding.severity == severity)
+    rank = case(
+        {severity_name: index for severity_name, index in SEVERITY_RANK.items()},
+        value=SecurityFinding.severity,
+        else_=99,
+    )
+    result = await session.execute(query.order_by(rank.asc(), SecurityFinding.created_at.asc()))
+    return list(result.scalars().all())
+
+
+async def get_finding(
+    session: AsyncSession, *, tenant_id: UUID, finding_id: UUID
+) -> SecurityFinding:
+    finding = await session.scalar(
+        select(SecurityFinding).where(
+            SecurityFinding.tenant_id == tenant_id,
+            SecurityFinding.id == finding_id,
+        )
+    )
+    if finding is None:
+        raise ApiError("NOT_FOUND", "Finding not found.", 404)
+    return finding
+
+
+def build_fix_prompt(finding: SecurityFinding) -> tuple[str, list[str]]:
+    target = finding.file or "(unknown file)"
+    line = f":{finding.line}" if finding.line else ""
+    files = [finding.file] if finding.file else []
+    prompt = (
+        f"Fix this {finding.severity} {finding.scanner} finding in {target}{line}.\n"
+        f"Rule: {finding.rule}\n"
+        f"Issue: {finding.message}\n"
+        "Make the smallest safe change that removes the issue. Do not add a dependency, "
+        "do not touch unrelated files, and keep the existing behaviour. Return a patch "
+        "for the target file only."
+    )
+    return prompt, files
+
+
+async def ensure_fix_prompt(session: AsyncSession, *, finding: SecurityFinding) -> str:
+    if finding.fix_prompt:
+        return finding.fix_prompt
+    prompt, _ = build_fix_prompt(finding)
+    finding.fix_prompt = prompt
+    await session.flush()
+    return prompt
+
+
+# --- dependencies -------------------------------------------------------
+
+
+def _levenshtein(left: str, right: str) -> int:
+    if left == right:
+        return 0
+    if not left:
+        return len(right)
+    if not right:
+        return len(left)
+    previous = list(range(len(right) + 1))
+    for index, char in enumerate(left, start=1):
+        current = [index]
+        for column, other in enumerate(right, start=1):
+            current.append(
+                min(
+                    previous[column] + 1,
+                    current[column - 1] + 1,
+                    previous[column - 1] + (char != other),
+                )
+            )
+        previous = current
+    return previous[-1]
+
+
+def _typosquat(name: str, popular: frozenset[str]) -> tuple[float, str | None]:
+    clean = name.lower()
+    if clean in popular:
+        return 1.0, None
+    best_name: str | None = None
+    best_distance = 99
+    for candidate in popular:
+        if abs(len(candidate) - len(clean)) > 2:
+            continue
+        distance = _levenshtein(clean, candidate)
+        if distance < best_distance:
+            best_distance = distance
+            best_name = candidate
+    if best_name is not None and best_distance <= 2:
+        return round(1 - best_distance / max(len(clean), len(best_name)), 4), best_name
+    return 0.0, None
+
+
+def _parse_requirements(content: str) -> list[tuple[str, str | None]]:
+    packages: list[tuple[str, str | None]] = []
+    for raw in content.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or line.startswith(("-", "git+", "http:", "https:")):
+            continue
+        match = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*(.*)$", line)
+        if not match:
+            packages.append((line[:80], None))
+            continue
+        packages.append((match.group(1), match.group(2).strip() or None))
+    return packages
+
+
+def _parse_package_json(content: str) -> list[tuple[str, str | None]]:
+    try:
+        document = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise ApiError("VALIDATION", "package.json is not valid JSON.", 422) from exc
+    if not isinstance(document, dict):
+        raise ApiError("VALIDATION", "package.json must be an object.", 422)
+    packages: list[tuple[str, str | None]] = []
+    for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+        values = document.get(section)
+        if not isinstance(values, dict):
+            continue
+        for name, version in values.items():
+            packages.append((str(name), str(version) if version is not None else None))
+    return packages
+
+
+def check_dependencies(manifest: str, content: str) -> list[dict[str, object]]:
+    """Keyless dependency verdicts. No install, no registry call in demo."""
+    if manifest == "requirements.txt":
+        raw = _parse_requirements(content)
+        ecosystem = "pypi"
+        validator = _PYPI_NAME_RE
+        popular = _PYPI_POPULAR
+    else:
+        raw = _parse_package_json(content)
+        ecosystem = "npm"
+        validator = _NPM_NAME_RE
+        popular = _NPM_POPULAR
+
+    seen: set[str] = set()
+    verdicts: list[dict[str, object]] = []
+    for name, version in raw:
+        if name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        valid = bool(validator.fullmatch(name))
+        score, nearest = _typosquat(name, popular)
+        if not valid:
+            exists = False
+            verdict = "suspicious"
+            reason = "Package name is not valid for this ecosystem."
+        elif nearest is not None and score >= 0.6:
+            exists = True
+            verdict = "suspicious"
+            reason = f"Name is {_levenshtein(name.lower(), nearest)} edits from '{nearest}'."
+        else:
+            exists = True
+            verdict = "ok"
+            reason = "Valid name; registry metadata is not queried in demo mode."
+        verdicts.append(
+            {
+                "ecosystem": ecosystem,
+                "name": name,
+                "declared_version": version,
+                "exists": exists,
+                "age_days": None,
+                "downloads": None,
+                "publisher": None,
+                "typosquat_score": score,
+                "verdict": verdict,
+                "reason": reason,
+                "simulated": True,
+            }
+        )
+        if len(verdicts) >= 300:
+            break
+    return verdicts
+
+
+# --- RLS isolation ------------------------------------------------------
+
+
+def _quote_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+async def _tenant_tables(session: AsyncSession, schema_name: str) -> list[str]:
+    if schema_name == "public":
+        return list(RLS_TABLES)
+    result = await session.execute(
+        text(
+            "select table_name from information_schema.columns "
+            "where table_schema = :schema and column_name = 'tenant_id' "
+            "order by table_name limit 20"
+        ),
+        {"schema": schema_name},
+    )
+    return [str(row[0]) for row in result.all()]
+
+
+async def rls_isolation_check(
+    session: AsyncSession, *, tenant_id: UUID, schema_name: str | None = None
+) -> dict[str, object]:
+    """Prove a different tenant sees nothing, or verify the policy catalog."""
+    schema = (schema_name or "public").strip()
+    if not _SCHEMA_RE.fullmatch(schema):
+        raise ApiError("VALIDATION", "schema must be a simple identifier.", 422)
+
+    tables = await _tenant_tables(session, schema)
+    violations: list[str] = []
+    rows_visible = 0
+    simulated = True
+    enforced = False
+    original_user = str(
+        await session.scalar(text("select current_setting('app.user_id', true)")) or ""
+    )
+
+    role_exists = bool(
+        await session.scalar(text("select 1 from pg_roles where rolname = 'reporx_app'"))
+    )
+    if role_exists:
+        savepoint = await session.begin_nested()
+        try:
+            await session.execute(text("set local role reporx_app"))
+            await savepoint.commit()
+            enforced = True
+            simulated = False
+        except Exception:
+            await savepoint.rollback()
+
+    try:
+        if enforced:
+            other = uuid.uuid4()
+            try:
+                await session.execute(
+                    text("select set_config('app.tenant_id', :tenant, true)"),
+                    {"tenant": str(other)},
+                )
+                await session.execute(
+                    text("select set_config('app.user_id', :user, true)"),
+                    {"user": str(other)},
+                )
+                for table in tables:
+                    exists = await session.scalar(
+                        text("select to_regclass(:name)"),
+                        {"name": f"{_quote_ident(schema)}.{_quote_ident(table)}"},
+                    )
+                    if exists is None:
+                        continue
+                    count = await session.scalar(
+                        text(
+                            f"select count(*) from {_quote_ident(schema)}.{_quote_ident(table)}"  # noqa: S608
+                        )
+                    )
+                    rows_visible += int(count or 0)
+                    if count:
+                        violations.append(table)
+            finally:
+                await session.execute(text("reset role"))
+        else:
+            for table in tables:
+                row = (
+                    await session.execute(
+                        text(
+                            "select c.relrowsecurity, c.relforcerowsecurity "
+                            "from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+                            "where n.nspname = :schema and c.relname = :table"
+                        ),
+                        {"schema": schema, "table": table},
+                    )
+                ).first()
+                policies = await session.scalar(
+                    text(
+                        "select count(*) from pg_policies "
+                        "where schemaname = :schema and tablename = :table"
+                    ),
+                    {"schema": schema, "table": table},
+                )
+                if row is None or not row[0] or not row[1] or not policies:
+                    violations.append(table)
+    finally:
+        await session.execute(
+            text("select set_config('app.tenant_id', :tenant, true)"),
+            {"tenant": str(tenant_id)},
+        )
+        await session.execute(
+            text("select set_config('app.user_id', :user, true)"),
+            {"user": original_user},
+        )
+
+    return {
+        "passed": not violations,
+        "rows_visible": rows_visible,
+        "tenants_checked": 2,
+        "tables_checked": len(tables),
+        "violations": violations,
+        "simulated": simulated,
+    }
+
+
+# --- policy -------------------------------------------------------------
+
+
+async def _policy_row(session: AsyncSession, *, tenant_id: UUID) -> SecurityPolicy | None:
+    return await session.scalar(select(SecurityPolicy).where(SecurityPolicy.tenant_id == tenant_id))
+
+
+async def get_policy(session: AsyncSession, *, tenant_id: UUID) -> dict[str, object]:
+    row = await _policy_row(session, tenant_id=tenant_id)
+    return {
+        "egress_allowlist": (
+            list(row.egress_allowlist) if row and row.egress_allowlist else DEFAULT_EGRESS_ALLOWLIST
+        ),
+        "scan_policy": {**DEFAULT_SCAN_POLICY, **((row.scan_policy if row else None) or {})},
+        "approval_rules": {
+            **DEFAULT_APPROVAL_RULES,
+            **((row.approval_rules if row else None) or {}),
+        },
+        "updated_at": row.updated_at if row else None,
+        "simulated": True,
+    }
+
+
+def _validate_egress(values: list[str]) -> list[str]:
+    if len(values) > 50:
+        raise ApiError("VALIDATION", "egress_allowlist is capped at 50 hosts.", 422)
+    cleaned: list[str] = []
+    for value in values:
+        host = str(value).strip().lower()
+        if not host or not (_HOST_RE.fullmatch(host) or host == "localhost"):
+            raise ApiError("VALIDATION", f"Invalid egress host: {host or '(empty)'}.", 422)
+        if host not in cleaned:
+            cleaned.append(host)
+    return cleaned
+
+
+def _validate_scan_policy(values: dict[str, object]) -> dict[str, object]:
+    unknown = set(values) - _SCAN_POLICY_KEYS
+    if unknown:
+        raise ApiError("VALIDATION", f"Unknown scan policy keys: {sorted(unknown)}", 422)
+    merged = {**DEFAULT_SCAN_POLICY, **values}
+    if not isinstance(merged["sast"], str) or not merged["sast"].strip():
+        raise ApiError("VALIDATION", "scan_policy.sast must be a non-empty string.", 422)
+    for key in ("secrets", "dependencies", "rls"):
+        if not isinstance(merged[key], bool):
+            raise ApiError("VALIDATION", f"scan_policy.{key} must be a boolean.", 422)
+    maximum = merged["max_findings"]
+    if not isinstance(maximum, int) or isinstance(maximum, bool) or not 1 <= maximum <= 2000:
+        raise ApiError("VALIDATION", "scan_policy.max_findings must be 1..2000.", 422)
+    severities = merged["block_severities"]
+    if not isinstance(severities, list) or not set(map(str, severities)) <= set(SEVERITY_RANK):
+        raise ApiError("VALIDATION", "scan_policy.block_severities is invalid.", 422)
+    merged["block_severities"] = [str(item) for item in severities]
+    return merged
+
+
+def _validate_approval_rules(values: dict[str, object]) -> dict[str, object]:
+    unknown = set(values) - _POLICY_RULES_KEYS
+    if unknown:
+        raise ApiError("VALIDATION", f"Unknown approval rule keys: {sorted(unknown)}", 422)
+    merged = {**DEFAULT_APPROVAL_RULES, **values}
+    for key, value in merged.items():
+        if not isinstance(value, bool):
+            raise ApiError("VALIDATION", f"approval_rules.{key} must be a boolean.", 422)
+    return merged
+
+
+async def update_policy(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    egress_allowlist: list[str] | None = None,
+    scan_policy: dict[str, object] | None = None,
+    approval_rules: dict[str, object] | None = None,
+) -> None:
+    row = await _policy_row(session, tenant_id=tenant_id)
+    current = await get_policy(session, tenant_id=tenant_id)
+    egress = (
+        _validate_egress(egress_allowlist)
+        if egress_allowlist is not None
+        else list(current["egress_allowlist"])  # type: ignore[arg-type]
+    )
+    scans = (
+        _validate_scan_policy(scan_policy)
+        if scan_policy is not None
+        else dict(current["scan_policy"])  # type: ignore[arg-type]
+    )
+    approvals = (
+        _validate_approval_rules(approval_rules)
+        if approval_rules is not None
+        else dict(current["approval_rules"])  # type: ignore[arg-type]
+    )
+    if row is None:
+        row = SecurityPolicy(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            egress_allowlist=egress,
+            scan_policy=scans,
+            approval_rules=approvals,
+        )
+        session.add(row)
+    else:
+        row.egress_allowlist = egress
+        row.scan_policy = scans
+        row.approval_rules = approvals
+    await session.flush()
+
+
+def finding_counts(findings: list[SecurityFinding]) -> dict[str, int]:
+    summary = {severity: 0 for severity in SEVERITY_RANK}
+    for finding in findings:
+        summary[finding.severity] = summary.get(finding.severity, 0) + 1
+    return summary
+
+
+__all__ = [
+    "DEFAULT_APPROVAL_RULES",
+    "DEFAULT_EGRESS_ALLOWLIST",
+    "DEFAULT_SCAN_POLICY",
+    "build_fix_prompt",
+    "check_dependencies",
+    "ensure_fix_prompt",
+    "finding_counts",
+    "get_finding",
+    "get_policy",
+    "list_findings",
+    "rls_isolation_check",
+    "scan_run",
+    "update_policy",
+]
