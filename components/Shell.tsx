@@ -8,7 +8,7 @@ import { API_BASE } from '../lib/api';
 import { Badge, Button, StatusDot, formatTime, toneForStatus } from './ui';
 
 const NAV: Array<{ key: ViewKey; code: string; label: string; sub: string }> = [
-  { key: 'build', code: '01', label: 'Build', sub: 'brief → proof' },
+  { key: 'build', code: '01', label: 'Build', sub: 'brief to proof' },
   { key: 'projects', code: '02', label: 'Projects', sub: 'workspace + imports' },
   { key: 'integrations', code: '03', label: 'Integrations', sub: 'models + APIs' },
   { key: 'security', code: '04', label: 'Security', sub: 'gate + isolation' },
@@ -55,7 +55,7 @@ function BootScreen() {
             <span className="boot-ok">[ok]</span> api target <code>{API_BASE || 'same-origin'}</code>
           </p>
           <p>
-            <span className="boot-ok">[ok]</span> {meta ? `config v${meta.version} · ${meta.env}` : 'reading /api/meta/config'}
+            <span className="boot-ok">[ok]</span> {meta ? `config v${meta.version} / ${meta.env}` : 'reading /api/meta/config'}
           </p>
           <p>
             <span className="boot-ok">[ok]</span> demo identity + membership
@@ -196,29 +196,29 @@ function StatusStrip() {
     <div className="status-strip" role="status">
       <span className="status-item">
         <StatusDot tone={health?.status === 'ok' ? 'good' : 'bad'} />
-        api {health?.status ?? '…'}
+        API {health?.status ?? 'unknown'}
       </span>
       <span className="status-item">
         <StatusDot tone={db === 'ok' ? 'good' : db === 'not_configured' ? 'warn' : 'bad'} />
-        db {db === 'not_configured' ? 'not configured' : db}
+        DB {db === 'not_configured' ? 'not configured' : db}
       </span>
       <span className="status-item" title="LLM order: Ollama, then cloud keys, then deterministic template.">
         <StatusDot tone={llm?.live ? 'good' : 'muted'} />
-        llm {llm ? `${llm.mode}${llm.ollama_configured ? ` / ${llm.ollama_model}` : ''}` : '…'}
+        Model {llm ? `${llm.mode}${llm.ollama_configured ? ` / ${llm.ollama_model}` : ''}` : 'unknown'}
       </span>
       <span
         className="status-item"
         title="Configured here, not proof of dashboard WAF or Access rules. Capture evidence before claiming them."
       >
         <StatusDot tone={edge.enabled > 0 ? 'good' : 'muted'} />
-        edge {edge.enabled}/{edge.total} configured
+        Edge {edge.enabled}/{edge.total} configured
       </span>
       <span className="status-item">
         <StatusDot tone={activeRun ? toneForStatus(activeRun.status) : 'muted'} pulse={activeRun?.status === 'running'} />
-        run {activeRun ? `${activeRun.status} · ${formatTime(activeRun.started_at)}` : 'idle'}
+        Run {activeRun ? `${activeRun.status} / ${formatTime(activeRun.started_at)}` : 'idle'}
       </span>
-      <span className="status-item status-spacer">history {runs.length}</span>
-      <span className="status-item mono-dim">v{meta?.version ?? '…'}</span>
+      <span className="status-item status-spacer">History {runs.length}</span>
+      <span className="status-item mono-dim">v{meta?.version ?? '0.0.0'}</span>
     </div>
   );
 }
@@ -264,7 +264,7 @@ export default function Shell({
           <div className="rail-foot">
             <p className="kicker">Policy</p>
             <p>Zero keys required. Every simulated result is labelled. Unverified protection is never claimed.</p>
-            <p className="mono-dim">api /api · v{meta?.version ?? '…'}</p>
+            <p className="mono-dim">API /api · v{meta?.version ?? '0.0.0'}</p>
           </div>
         </aside>
         <main className="main">{children}</main>

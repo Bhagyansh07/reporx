@@ -32,6 +32,22 @@ def _token() -> str:
     )
 
 
+def _token_from_endpoint(client: httpx.Client, base: str) -> str | None:
+    """Prefer the real demo-auth endpoint (bootstraps DB membership when present)."""
+    try:
+        resp = client.post(
+            f"{base}/api/auth/demo-token",
+            json={"client_id": "demo-check-cli", "display_name": "Demo Check"},
+        )
+    except Exception:
+        return None
+    if resp.status_code >= 400:
+        return None
+    body = resp.json()
+    token = body.get("access_token")
+    return token if isinstance(token, str) and token else None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="RepoRx keyless demo check")
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
@@ -39,7 +55,11 @@ def main() -> int:
     args = parser.parse_args()
 
     base = args.base_url.rstrip("/")
-    token = _token()
+    boot = httpx.Client(timeout=args.timeout)
+    try:
+        token = _token_from_endpoint(boot, base) or _token()
+    finally:
+        boot.close()
     headers = {"Authorization": f"Bearer {token}"}
     failures: list[str] = []
 

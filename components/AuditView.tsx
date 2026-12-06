@@ -174,7 +174,7 @@ export default function AuditView() {
                       <small>/100</small>
                     </p>
                     <p className="mono tiny dim">
-                      {proof.signature ? `sig ${proof.signature.slice(0, 24)}…` : 'unsigned demo report'}
+                      {proof.signature ? `sig ${proof.signature.slice(0, 24)}...` : 'unsigned demo report'}
                     </p>
                     <p className="mono tiny dim">key {proof.key_id ?? 'ephemeral'}</p>
                     <p className="mono tiny dim">generated {formatTime(proof.generated_at)}</p>

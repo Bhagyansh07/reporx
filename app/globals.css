@@ -5,27 +5,27 @@
 /* RepoRx console: flat near-black, hairline borders, one amber signal. */
 
 :root {
-  color-scheme: dark;
-  --bg: #0a0a0b;
-  --bg-raised: #0e0e10;
-  --panel: #111113;
-  --panel-2: #16161a;
-  --line: #26262b;
-  --line-soft: #1c1c21;
-  --text: #ece9e2;
-  --muted: #9a978f;
-  --faint: #615f59;
-  --accent: #f2b544;
-  --accent-ink: #1b1406;
-  --good: #78b98c;
-  --bad: #e2725b;
-  --warn: #dda458;
-  --info: #8fb0c9;
-  --sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --mono: 'Cascadia Mono', 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
-  --rail: 208px;
-  --top: 56px;
-  --strip: 32px;
+  color-scheme: light;
+  --bg: #f7f6f3;
+  --bg-raised: #fcfcfa;
+  --panel: #ffffff;
+  --panel-2: #f3f2ef;
+  --line: #dddbd6;
+  --line-soft: #e8e7e3;
+  --text: #1f2328;
+  --muted: #5e646c;
+  --faint: #7a7f87;
+  --accent: #1f7a5c;
+  --accent-ink: #ffffff;
+  --good: #1f7a5c;
+  --bad: #c6533c;
+  --warn: #b86a1b;
+  --info: #3b6ea8;
+  --sans: var(--font-sans), 'DM Sans', 'Avenir Next', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --mono: var(--font-mono), 'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace;
+  --rail: 236px;
+  --top: 64px;
+  --strip: 40px;
 }
 
 * {
@@ -49,7 +49,7 @@ body {
 }
 
 ::selection {
-  background: rgba(242, 181, 68, 0.28);
+  background: #d8ebe3;
   color: var(--text);
 }
 
@@ -292,7 +292,7 @@ pre {
 
 .identity-action:hover {
   color: var(--accent);
-  border-color: rgba(242, 181, 68, 0.4);
+  border-color: rgba(31, 122, 92, 0.30);
 }
 
 .demo-flag {
@@ -388,13 +388,13 @@ pre {
 
 .rail-item:hover {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.02);
+  background: #f7f6f4;
 }
 
 .rail-item.active {
   color: var(--text);
-  background: rgba(242, 181, 68, 0.06);
-  border-color: rgba(242, 181, 68, 0.22);
+  background: rgba(31, 122, 92, 0.06);
+  border-color: rgba(31, 122, 92, 0.18);
 }
 
 .rail-code {
@@ -482,9 +482,10 @@ pre {
 }
 
 .view-desc {
-  font-size: 12.5px;
+  font-size: 14px;
+  line-height: 1.7;
   color: var(--muted);
-  max-width: 78ch;
+  max-width: 760px;
 }
 
 .view-head-aside {
@@ -504,7 +505,8 @@ pre {
 .panel {
   border: 1px solid var(--line);
   background: var(--panel);
-  border-radius: 2px;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(31,35,40,0.04);
   min-width: 0;
 }
 
@@ -633,8 +635,8 @@ pre {
 }
 
 .badge.tone-accent {
-  border-color: rgba(242, 181, 68, 0.36);
-  background: rgba(242, 181, 68, 0.07);
+  border-color: rgba(31, 122, 92, 0.28);
+  background: rgba(31, 122, 92, 0.07);
 }
 
 .dot {
@@ -703,7 +705,7 @@ pre {
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: rgba(226, 114, 91, 0.08);
+  background: #fdebea;
   border-color: rgba(226, 114, 91, 0.55);
 }
 
@@ -715,7 +717,7 @@ pre {
 
 .btn-subtle:hover:not(:disabled) {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.03);
+  background: #f4f3f0;
   border-color: transparent;
 }
 
@@ -761,7 +763,7 @@ pre {
 
 .mini:hover {
   color: var(--accent);
-  border-color: rgba(242, 181, 68, 0.35);
+  border-color: rgba(31, 122, 92, 0.28);
 }
 
 .mini-danger {
@@ -822,8 +824,8 @@ pre {
 
 .input:focus {
   outline: none;
-  border-color: rgba(242, 181, 68, 0.7);
-  box-shadow: 0 0 0 1px rgba(242, 181, 68, 0.18);
+  border-color: rgba(31, 122, 92, 0.55);
+  box-shadow: 0 0 0 1px rgba(31, 122, 92, 0.12);
 }
 
 .input:disabled {
@@ -1119,7 +1121,7 @@ pre {
 }
 
 .table tr.selected {
-  background: rgba(242, 181, 68, 0.05);
+  background: rgba(31, 122, 92, 0.05);
 }
 
 .table.compact td {
@@ -1316,7 +1318,7 @@ pre {
 }
 
 .node-row.status-running {
-  background: rgba(242, 181, 68, 0.025);
+  background: rgba(31, 122, 92, 0.03);
 }
 
 .node-seq {
