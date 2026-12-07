@@ -109,6 +109,7 @@ export default function AuditView({ embedded = false }: { embedded?: boolean }) 
                     <span className="of">/ {100}</span>
                   </div>
                   <p className="meta-line">{proofPass}/{proofTotal} checks passed</p>
+                  {proof.simulated && <p className="meta-line"><Badge tone="warn">demo/simulated evidence</Badge> This score is based on recorded evidence; missing real scanner/runtime proof does not count as passed.</p>}
                   <div className="check-list">
                     {((proof?.checks ?? []) as any[]).map((check: any) => (
                         <div className="check" key={String(check.id ?? check.label ?? check.name ?? check.seq ?? Math.random())}>

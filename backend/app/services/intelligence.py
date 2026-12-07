@@ -1,0 +1,325 @@
+"""Static codebase intelligence from an imported project (honest, best-effort).
+
+This is deterministic analysis over imported files. It uses Python AST when
+possible and path/regex heuristics for other languages. It does not claim full
+compiler-grade semantic indexing.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+from collections import Counter, defaultdict
+from pathlib import PurePosixPath
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.work import ProjectImport
+from app.services.imports import import_dir
+
+FRAMEWORK_HINTS = {
+    "next": ["next", "nextjs"],
+    "react": ["react"],
+    "fastapi": ["fastapi"],
+    "django": ["django"],
+    "flask": ["flask"],
+    "express": ["express"],
+    "vue": ["vue"],
+    "nestjs": ["@nestjs"],
+    "spring": ["spring-boot", "org.springframework"],
+}
+
+ROUTE_PATTERNS = [
+    (re.compile(r"@(?:app|router)\.(get|post|put|patch|delete)\((['\"])([^'\"]+)\2"), "fastapi-route"),
+    (re.compile(r"\b(router|app)\.(get|post|put|patch|delete)\((['\"])([^'\"]+)\2"), "express-route"),
+]
+MODEL_PATTERNS = [
+    re.compile(r"class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*Base[^)]*\)\s*:"),
+    re.compile(r"class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(models\.Model\)\s*:"),
+    re.compile(r"model\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{"),
+]
+IMPORT_RE = re.compile(r"^\s*(?:from\s+([A-Za-z0-9_\.]+)\s+import|import\s+([A-Za-z0-9_\.]+))", re.MULTILINE)
+JS_IMPORT_RE = re.compile(r"from\s+['\"]([^'\"]+)['\"]|require\((['\"])([^'\"]+)['\"]\)")
+
+
+def _safe_read(root, rel_path: str, limit: int = 200_000) -> str | None:
+    target = root.joinpath(*PurePosixPath(rel_path).parts)
+    try:
+        if not target.exists() or not target.is_file() or target.stat().st_size > limit:
+            return None
+        return target.read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        return None
+
+
+def _detect_frameworks(manifests: dict[str, str], files: list[str]) -> list[dict[str, str]]:
+    found = []
+    blob = "\n".join(manifests.values()).lower()
+    for name, hints in FRAMEWORK_HINTS.items():
+        for h in hints:
+            if h.lower() in blob:
+                found.append({"name": name, "evidence": f"manifest contains '{h}'", "confidence": "medium"})
+                break
+    lower = [f.lower() for f in files]
+    if any(f.endswith("next.config.js") or f.endswith("next.config.mjs") or f.endswith("next.config.ts") for f in lower):
+        found.append({"name": "next", "evidence": "next.config.* present", "confidence": "high"})
+    if any(p.endswith("manage.py") for p in lower):
+        found.append({"name": "django", "evidence": "manage.py present", "confidence": "high"})
+    # dedupe by name keeping highest confidence
+    rank = {"high": 3, "medium": 2, "low": 1}
+    best = {}
+    for item in found:
+        cur = best.get(item["name"])
+        if cur is None or rank[item["confidence"]] > rank[cur["confidence"]]:
+            best[item["name"]] = item
+    return sorted(best.values(), key=lambda x: x["name"])
+
+
+def _detect_routes(files: list[str], root) -> list[dict[str, object]]:
+    routes = []
+    for f in files:
+        p = f.replace("\\", "/")
+        lp = p.lower()
+        if lp.endswith(("route.ts", "route.js")) and "/app/api/" in lp:
+            api_path = "/" + lp.split("/app/",1)[1].rsplit("/route.",1)[0]
+            routes.append({"path": api_path, "file": p, "kind": "next-route-handler", "method": "ANY", "evidence": "file convention", "confidence": "high"})
+            continue
+        if not lp.endswith((".py", ".js", ".ts", ".tsx")):
+            continue
+        text = _safe_read(root, p, limit=120_000)
+        if not text:
+            continue
+        for rx, kind in ROUTE_PATTERNS:
+            for m in rx.finditer(text):
+                method = m.group(1).upper() if m.lastindex and m.lastindex >= 1 else "ANY"
+                route_path = m.group(3) if m.lastindex and m.lastindex >= 3 else m.group(m.lastindex)
+                routes.append({"path": route_path, "file": p, "kind": kind, "method": method, "evidence": "decorator/call pattern", "confidence": "medium"})
+    # dedupe
+    seen = set(); out=[]
+    for r in routes:
+        k=(r.get("method"),r.get("path"),r.get("file"))
+        if k in seen: continue
+        seen.add(k); out.append(r)
+    return out[:200]
+
+
+def _detect_models(files: list[str], root) -> list[dict[str, object]]:
+    out = []
+    for f in files:
+        p = f.replace("\\", "/")
+        lp = p.lower()
+        if lp.endswith("schema.prisma"):
+            text = _safe_read(root, p, limit=200_000) or ""
+            for m in re.finditer(r"^model\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", text, re.MULTILINE):
+                out.append({"name": m.group(1), "file": p, "kind": "prisma-model", "evidence": "prisma schema", "confidence": "high"})
+            continue
+        if not lp.endswith((".py", ".ts", ".js")):
+            continue
+        if not ("/models" in lp or lp.endswith("models.py") or "entity" in lp or "schema" in lp):
+            continue
+        text = _safe_read(root, p, limit=120_000)
+        if not text:
+            continue
+        for rx in MODEL_PATTERNS:
+            for m in rx.finditer(text):
+                name = m.group(1)
+                if name.lower() in {"base","model","meta"}: continue
+                out.append({"name": name, "file": p, "kind": "model-class", "evidence": "class/model pattern", "confidence": "medium"})
+    seen=set(); dedup=[]
+    for m in out:
+        k=(m.get("name"),m.get("file"))
+        if k in seen: continue
+        seen.add(k); dedup.append(m)
+    return dedup[:200]
+
+
+def _python_symbols_and_imports(text: str, file_path: str):
+    symbols=[]; imports=[]; calls=[]
+    try:
+        tree = ast.parse(text)
+    except Exception:
+        return symbols, imports, calls
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            symbols.append({"name": node.name, "kind": "function", "file": file_path, "line": getattr(node,'lineno',None), "evidence":"python-ast", "confidence":"high"})
+        elif isinstance(node, ast.ClassDef):
+            symbols.append({"name": node.name, "kind": "class", "file": file_path, "line": getattr(node,'lineno',None), "evidence":"python-ast", "confidence":"high"})
+        elif isinstance(node, ast.Import):
+            for n in node.names:
+                imports.append({"from": file_path, "to": n.name, "kind":"import", "evidence":"python-ast", "confidence":"high"})
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            imports.append({"from": file_path, "to": mod, "kind":"import-from", "evidence":"python-ast", "confidence":"high"})
+        elif isinstance(node, ast.Call):
+            name = None
+            if isinstance(node.func, ast.Name): name = node.func.id
+            elif isinstance(node.func, ast.Attribute): name = node.func.attr
+            if name:
+                calls.append({"from": file_path, "to": name, "kind":"call", "evidence":"python-ast-name", "confidence":"low"})
+    return symbols, imports, calls[:200]
+
+
+def _build_graph(paths: list[str], imports: list[dict], routes: list[dict], models: list[dict], entrypoints: list[dict]) -> dict:
+    nodes = []
+    edges = []
+    seen_nodes = set()
+    def add_node(id_, label, kind, **meta):
+        if id_ in seen_nodes: return
+        seen_nodes.add(id_)
+        nodes.append({"id": id_, "label": label, "kind": kind, **meta})
+
+    # top-level dirs
+    top_dirs = Counter(PurePosixPath(p).parts[0] for p in paths if len(PurePosixPath(p).parts) > 1)
+    for name, count in top_dirs.most_common(25):
+        add_node(f"dir:{name}", name, "directory", evidence="import-tree", confidence="high", file_count=count)
+
+    # file nodes for key files
+    key_files = [p for p in paths if PurePosixPath(p).name in {"main.py","app.py","server.py","index.ts","index.tsx","package.json","requirements.txt","pyproject.toml"} or p.endswith("route.ts") or p.endswith("routes.py")]
+    for p in key_files[:60]:
+        add_node(f"file:{p}", PurePosixPath(p).name, "file", path=p, evidence="import-tree", confidence="high")
+        top = PurePosixPath(p).parts[0] if len(PurePosixPath(p).parts) > 1 else None
+        if top:
+            add_node(f"dir:{top}", top, "directory", evidence="import-tree", confidence="high")
+            edges.append({"from": f"dir:{top}", "to": f"file:{p}", "kind":"contains", "evidence":"path", "confidence":"high"})
+
+    for r in routes[:60]:
+        rid = f"route:{r.get('method','ANY')}:{r.get('path')}"
+        add_node(rid, f"{r.get('method','ANY')} {r.get('path')}", "route", file=r.get('file'), evidence=r.get('evidence'), confidence=r.get('confidence'))
+        if r.get('file'):
+            add_node(f"file:{r['file']}", PurePosixPath(r['file']).name, "file", path=r['file'], evidence='import-tree', confidence='high')
+            edges.append({"from": f"file:{r['file']}", "to": rid, "kind":"defines-route", "evidence":r.get('evidence'), "confidence":r.get('confidence')})
+
+    for m in models[:60]:
+        mid = f"model:{m.get('file')}:{m.get('name')}"
+        add_node(mid, m.get('name'), "model", file=m.get('file'), evidence=m.get('evidence'), confidence=m.get('confidence'))
+        if m.get('file'):
+            add_node(f"file:{m['file']}", PurePosixPath(m['file']).name, "file", path=m['file'], evidence='import-tree', confidence='high')
+            edges.append({"from": f"file:{m['file']}", "to": mid, "kind":"defines-model", "evidence":m.get('evidence'), "confidence":m.get('confidence')})
+
+    # import edges (only when target resolves to known file-ish module/path)
+    path_set = set(paths)
+    py_mod_index = {}
+    for p in paths:
+        if p.endswith('.py'):
+            mod = p[:-3].replace('/', '.').replace('\\', '.')
+            py_mod_index[mod] = p
+            py_mod_index[PurePosixPath(p).stem] = p
+    for imp in imports[:200]:
+        src = imp.get('from'); tgt = imp.get('to')
+        if not src or not tgt: continue
+        src_id = f"file:{src}"
+        add_node(src_id, PurePosixPath(src).name, "file", path=src, evidence='import-tree', confidence='high')
+        resolved = py_mod_index.get(tgt) or py_mod_index.get(tgt.split('.')[-1])
+        if resolved and resolved in path_set:
+            dst_id = f"file:{resolved}"
+            add_node(dst_id, PurePosixPath(resolved).name, "file", path=resolved, evidence='import-tree', confidence='high')
+            edges.append({"from": src_id, "to": dst_id, "kind":"imports", "evidence":imp.get('evidence','heuristic'), "confidence":imp.get('confidence','low')})
+        else:
+            ext_id = f"ext:{tgt}"
+            if tgt and not tgt.startswith('.'):
+                add_node(ext_id, tgt, "external-module", evidence=imp.get('evidence','heuristic'), confidence='low')
+                edges.append({"from": src_id, "to": ext_id, "kind":"depends-on", "evidence":imp.get('evidence','heuristic'), "confidence":"low"})
+
+    # dedupe edges
+    seen_e=set(); dedup_e=[]
+    for e in edges:
+        k=(e['from'],e['to'],e['kind'])
+        if k in seen_e: continue
+        seen_e.add(k); dedup_e.append(e)
+
+    return {
+        "nodes": nodes[:300],
+        "edges": dedup_e[:500],
+        "mode": "static-heuristic-ast",
+        "simulated": False,
+        "note": "Static graph from imported source (Python AST + path/regex heuristics). Edges include evidence/confidence; unresolved/runtime-only flows may be missing.",
+    }
+
+
+async def project_intelligence(session: AsyncSession, *, tenant_id: UUID, project_id: UUID) -> dict:
+    record = await session.scalar(
+        select(ProjectImport)
+        .where(ProjectImport.tenant_id == tenant_id, ProjectImport.project_id == project_id, ProjectImport.status.in_(("ready","quarantined")))
+        .order_by(ProjectImport.created_at.desc()).limit(1)
+    )
+    if record is None:
+        return {"project_id": str(project_id), "import_id": None, "status": "no_import", "files": 0, "languages": [], "frameworks": [], "routes": [], "models": [], "entrypoints": [], "symbols": [], "imports": [], "manifests": [], "graph": {"nodes": [], "edges": [], "mode":"none","simulated":False,"note":"No import found."}, "limitations": ["No import found. Upload a ZIP or import a GitHub repo first."]}
+
+    files_meta = list((record.meta or {}).get("files", []) or [])
+    paths = [str((it or {}).get("path") or "") for it in files_meta if (it or {}).get("path")]
+    ext_counter = Counter(PurePosixPath(p).suffix.lower() for p in paths if PurePosixPath(p).suffix)
+    languages = list(record.languages or [])
+    manifests = {}
+    root = import_dir(tenant_id, record.id)
+    manifest_names = {"package.json", "requirements.txt", "pyproject.toml", "go.mod", "Cargo.toml", "pom.xml", "compose.yaml", "docker-compose.yml", "Dockerfile"}
+    for p in paths:
+        if PurePosixPath(p).name in manifest_names and PurePosixPath(p).name not in [PurePosixPath(k).name for k in manifests.keys()]:
+            text = _safe_read(root, p, limit=256_000)
+            if text is not None:
+                manifests[p] = text
+    frameworks = _detect_frameworks(manifests, paths)
+    routes = _detect_routes(paths, root)
+    models = _detect_models(paths, root)
+
+    symbols = []
+    imports = []
+    entrypoints = []
+    for p in paths:
+        lp = p.lower()
+        name = PurePosixPath(p).name.lower()
+        if name in {"main.py","app.py","server.py","manage.py","index.ts","index.tsx","index.js"}:
+            entrypoints.append({"file": p, "kind":"entrypoint", "evidence":"filename convention", "confidence":"medium"})
+        if lp.endswith('.py'):
+            text = _safe_read(root, p, limit=120_000)
+            if not text:
+                continue
+            sym, imps, _calls = _python_symbols_and_imports(text, p)
+            symbols.extend(sym)
+            imports.extend(imps)
+        elif lp.endswith(('.ts','.tsx','.js','.jsx')):
+            text = _safe_read(root, p, limit=80_000)
+            if not text:
+                continue
+            for m in JS_IMPORT_RE.finditer(text):
+                target = m.group(1) or m.group(3)
+                if target:
+                    imports.append({"from": p, "to": target, "kind":"js-import", "evidence":"regex", "confidence":"medium"})
+            for m in re.finditer(r"\bfunction\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(|\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{|\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?\(", text):
+                nm = next((g for g in m.groups() if g), None)
+                if nm:
+                    symbols.append({"name": nm, "kind": "symbol", "file": p, "line": text[:m.start()].count('\n')+1, "evidence":"regex", "confidence":"low"})
+
+    graph = _build_graph(paths, imports, routes, models, entrypoints)
+    top_dirs = Counter(PurePosixPath(p).parts[0] for p in paths if len(PurePosixPath(p).parts) > 1)
+
+    limitations = [
+        "Static best-effort analysis (Python AST + heuristics). Not a full compiler-grade semantic index.",
+        "JS/TS symbol/call extraction is regex-based and may miss dynamic patterns.",
+        "Runtime flows require OpenTelemetry traces; none ingested unless configured.",
+        "Only imported files are analyzed; excluded/binary/oversized files may be omitted.",
+    ]
+    if record.status == 'quarantined':
+        limitations.append('Import was quarantined by safety checks; analysis may be partial.')
+
+    return {
+        "project_id": str(project_id),
+        "import_id": str(record.id),
+        "status": record.status,
+        "files": len(paths),
+        "total_bytes": record.total_bytes,
+        "languages": languages,
+        "extensions": dict(ext_counter.most_common(20)),
+        "frameworks": frameworks,
+        "routes": routes[:200],
+        "models": models[:200],
+        "entrypoints": entrypoints[:100],
+        "symbols": symbols[:500],
+        "imports": imports[:500],
+        "manifests": list(manifests.keys()),
+        "top_directories": [{"name": n, "files": c} for n, c in top_dirs.most_common(20)],
+        "graph": graph,
+        "limitations": limitations,
+    }

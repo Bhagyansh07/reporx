@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.api.routes import (
+    traces,
     admin,
     auth,
     demo,
@@ -31,4 +32,5 @@ api_router.include_router(imports.router, tags=["imports"])
 api_router.include_router(spec.router, tags=["spec"])
 api_router.include_router(runs.router, tags=["runs"])
 api_router.include_router(security.router, tags=["security"])
+api_router.include_router(traces.router, tags=["traces"])
 api_router.include_router(proof.router, tags=["proof"])

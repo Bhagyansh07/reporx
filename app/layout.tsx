@@ -16,9 +16,13 @@ const mono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
- title: 'RepoRx',
+ title: {
+  default: 'RepoRx ? AI Engineering Intelligence & Code Review Platform',
+  template: '%s | RepoRx',
+ },
  description:
- 'Build software with proof. RepoRx turns a brief into a spec, runs the build pipeline, and records an auditable evidence trail.',
+  'Understand your codebase. Catch risky changes before they ship. RepoRx imports code, runs evidence-based checks, and surfaces findings with honest status.',
+ icons: { icon: '/icon.svg' },
 };
 
 export const viewport = {

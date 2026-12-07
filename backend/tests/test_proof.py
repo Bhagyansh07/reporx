@@ -140,19 +140,22 @@ def test_proof_score_bundle_roundtrip_and_audit_chain() -> None:
             proof = client.post(f"/api/runs/{run_id}/proof", headers=headers)
             assert proof.status_code == 200, proof.text
             report = proof.json()
-            assert report["score"] == 100, report["checks"]
+            # Without an actual scan there is no security evidence, so full score is not earned.
+            assert report["score"] < 100, report["checks"]
+            security = next(check for check in report["checks"] if check["id"] == "security")
+            assert security["earned"] == 0
+            assert security["evidence"]["scan_evidence"] is False
             assert report["simulated"] is True
             assert len(report["checks"]) >= 10
-            assert all(check["earned"] == check["weight"] for check in report["checks"])
             assert report["signature"] and report["key_id"]
 
             again = client.get(f"/api/runs/{run_id}/proof", headers=headers)
             assert again.status_code == 200
-            assert again.json()["score"] == 100
+            assert again.json()["score"] == report["score"]
             assert again.json()["generated_at"] == report["generated_at"]
 
             run = client.get(f"/api/runs/{run_id}", headers=headers).json()
-            assert run["proof_score"] == 100
+            assert run["proof_score"] == report["score"]
 
             log = client.get(f"/api/runs/{run_id}/log", headers=headers).json()
             audit = client.get(f"/api/runs/{run_id}/audit", headers=headers)
@@ -192,7 +195,7 @@ def test_proof_score_bundle_roundtrip_and_audit_chain() -> None:
             result = checked.json()
             assert result["valid"] is True
             assert result["run_id"] == run_id
-            assert result["score"] == 100
+            assert result["score"] == report["score"]
             assert result["chain_ok"] is True
             assert result["signature_ok"] is True
             assert result["files_ok"] is True

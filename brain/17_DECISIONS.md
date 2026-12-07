@@ -248,3 +248,9 @@ Status: 🟢 ACTIVE. Any decision that changes architecture, scope, or a rule go
 ## Open questions
 
 See `docs/MASTER_PROMPT.md` §Phase 0.9 and the 20-question list. Anything unanswered is `[NEEDS INPUT]` and blocks the dependent task.
+
+### D-040 ? Never present simulated/missing scans as real security proof
+- Date: 2026-12-07
+- Context: the run engine marked the security gate passed with "available" scanners and proof could reach 100 without an actual scan.
+- Decision: security/proof only count when scan evidence exists. Unconfigured external scanners are reported as `not_run`/unsupported; local rule scans are labeled simulated/demo where appropriate. No fake "Passed".
+- Consequences: demo scores may be lower until a real scan is run; UI must label evidence provenance/simulated state.

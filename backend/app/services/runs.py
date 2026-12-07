@@ -228,10 +228,11 @@ async def _work(node: RunNode, *, run: Run) -> tuple[str, list[dict[str, object]
         )
     if node.key == "security_gate":
         return (
-            "No high/critical findings and no secrets in the demo graph.",
+            "Security gate placeholder passed. Run /security/scan for real findings and evidence.",
             [
-                {"source": "scanner", "name": "semgrep", "status": "available"},
-                {"source": "scanner", "name": "gitleaks", "status": "available"},
+                {"source": "scanner", "name": "semgrep", "status": "not_run", "simulated": True},
+                {"source": "scanner", "name": "gitleaks", "status": "not_run", "simulated": True},
+                {"source": "scan", "status": "not_run", "simulated": True},
             ],
             0,
         )

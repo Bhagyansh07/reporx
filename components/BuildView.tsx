@@ -254,9 +254,10 @@ export default function BuildView({ onNavigate }: { onNavigate: (view: ViewKey) 
               {latestChecks && (
                 <div className="metric">
                   <div className="metric-top">
-                    <span>Plan quality check</span>
+                    <span>{proof ? 'Build proof score' : 'Plan quality check'}</span>
                     <strong>{latestChecks.score} / {latestChecks.max_score}</strong>
                   </div>
+                  {proof && (proof as any).simulated && <p className="meta-line">Demo/simulated evidence is labeled. Real scanner proof requires a real scan.</p>}
                   <Meter
                     value={Number((latestChecks as any).score ?? (latestChecks as any).readiness ?? (spec as any).readiness ?? 0)}
                     max={100}

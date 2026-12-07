@@ -460,6 +460,16 @@ async def create_github_import(
     )
 
 
+
+
+async def latest_import(session: AsyncSession, *, tenant_id: UUID, project_id: UUID) -> ProjectImport | None:
+    result = await session.execute(
+        select(ProjectImport)
+        .where(ProjectImport.tenant_id == tenant_id, ProjectImport.project_id == project_id)
+        .order_by(ProjectImport.created_at.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
 async def list_imports(
     session: AsyncSession, *, tenant_id: UUID, project_id: UUID
 ) -> list[ProjectImport]:

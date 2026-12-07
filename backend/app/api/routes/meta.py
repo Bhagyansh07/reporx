@@ -10,6 +10,7 @@ from fastapi import APIRouter
 
 from app.core.config import get_settings
 from app.services.edge import bundle_storage_backend, edge_status
+from shutil import which
 
 router = APIRouter()
 
@@ -54,6 +55,14 @@ async def meta_config() -> dict[str, object]:
             "openrouter": bool(settings.openrouter_api_key),
             "ollama": settings.ollama_configured,
             "github": bool(settings.github_token),
+        },
+        "scanners": {
+            "builtin_sast": True,
+            "gitleaks": bool(which("gitleaks") or settings.gitleaks_path),
+            "semgrep": bool(which("semgrep") or settings.semgrep_path),
+            "trivy": bool(which("trivy") or which("docker")),
+            "osv_scanner": bool(which("osv-scanner")),
+            "trivy_mode": "binary" if which("trivy") else ("docker" if which("docker") else "not_configured"),
         },
         "limits": {
             "requests_per_minute": settings.rate_limit_per_minute,

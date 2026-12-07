@@ -76,7 +76,7 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
 
       <div className="grid-two">
         <Panel title="Basic protection" actions={<Badge tone="neutral">status</Badge>}>
-          <p className="panel-note">This shows which safety features are turned on in this app.</p>
+          <p className="panel-note">This shows which safety features are turned on in this app. Real scanner binaries (Semgrep/Gitleaks/Trivy/OSV) are not configured in this environment; scans use built-in local rules and are labeled simulated/not-run where applicable.</p>
           {!policy ? (
             <Empty title="No safety info yet">Click Refresh to load it.</Empty>
           ) : (
@@ -123,7 +123,7 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
               loading={busy === 'scan'}
               disabled={!activeRun}
             >
-              Run safety scan
+              Run safety scan (local rules)
             </Button>
           </div>
 
@@ -132,21 +132,50 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
           {isolation && (
             <div className="subpanel" style={{ marginTop: 12 }}>
               <h3>Data separation result</h3>
-              <p><Badge tone={isolation.passed ? 'good' : 'bad'}>{isolation.passed ? 'PASS' : 'FAIL'}</Badge> checked {isolation.tables_checked} tables across {isolation.tenants_checked} tenants ({isolation.rows_visible} rows visible)</p>
+              <p>
+                <Badge tone={isolation.passed ? 'good' : 'bad'}>{isolation.passed ? 'PASS' : 'FAIL'}</Badge>{' '}
+                checked {isolation.tables_checked} tables across {isolation.tenants_checked} tenants ({isolation.rows_visible} rows visible)
+                {isolation.simulated && <Badge tone="warn">simulated</Badge>}
+              </p>
             </div>
           )}
 
           {rls && (
             <div className="subpanel" style={{ marginTop: 12 }}>
               <h3>Database rules result</h3>
-              <p><Badge tone={rls.passed ? 'good' : 'warn'}>{rls.passed ? 'PASS' : 'CHECK'}</Badge> {rls.tables_checked} tables checked{rls.violations?.length ? `, ${rls.violations.length} issues` : ''}</p>
+              <p>
+                <Badge tone={rls.passed ? 'good' : 'warn'}>{rls.passed ? 'PASS' : 'CHECK'}</Badge>{' '}
+                {rls.tables_checked} tables checked{rls.violations?.length ? `, ${rls.violations.length} issues` : ''}
+                {rls.simulated && <Badge tone="warn">simulated</Badge>}
+              </p>
             </div>
           )}
 
           {scan && (
             <div className="subpanel" style={{ marginTop: 12 }}>
               <h3>Last scan</h3>
-              <p><Badge tone={(scan.findings ?? 0) === 0 ? 'good' : 'warn'}>{scan.findings ?? 0} issues</Badge> finished in {formatMs(scan.duration_ms)}</p>
+              <p>
+                <Badge tone={(scan.findings ?? 0) === 0 ? 'good' : 'warn'}>{scan.findings ?? 0} issues</Badge>{' '}
+                finished in {formatMs(scan.duration_ms)}
+                <Badge tone={scan.simulated ? 'warn' : 'good'}>{scan.simulated ? 'local rules (demo-labeled)' : 'local scan evidence'}</Badge>
+                {scan.blocked && <Badge tone="bad">blocked</Badge>}
+              </p>
+              {Array.isArray((scan as any).scanners) && (
+                <div className="check-list" style={{ marginTop: 10 }}>
+                  {((scan as any).scanners as any[]).map((s: any) => (
+                    <div className="check" key={String(s.name)}>
+                      <div className="check-main">
+                        <StatusDot tone={s.status === 'ran' ? 'good' : 'muted'} />
+                        <div>
+                          <div className="check-name">{String(s.name)}</div>
+                          <div className="check-detail">{String(s.reason || s.mode || s.status || '')}</div>
+                        </div>
+                      </div>
+                      <Badge tone={s.status === 'ran' ? 'good' : 'muted'}>{s.status === 'ran' ? 'ran (local)' : 'not run'}</Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </Panel>
@@ -159,6 +188,10 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
             <Badge tone={counts.critical + counts.high > 0 ? 'bad' : 'muted'}>{counts.critical + counts.high} important</Badge>
             <Badge tone={counts.medium > 0 ? 'warn' : 'muted'}>{counts.medium} medium</Badge>
             <Badge tone="muted">{counts.low + counts.info} low/info</Badge>
+            {activeRun && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${activeRun.id}/security/findings/export?format=json`} target="_blank" rel="noreferrer">Export JSON</a>}
+            {activeRun && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${activeRun.id}/security/findings/export?format=sarif`} target="_blank" rel="noreferrer">Export SARIF</a>}
+            {activeRun && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${activeRun.id}/report?format=html`} target="_blank" rel="noreferrer">Report HTML</a>}
+            {activeRun && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${activeRun.id}/report?format=pdf`} target="_blank" rel="noreferrer">Report PDF</a>}
           </div>
         }
       >
@@ -195,6 +228,8 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
         )}
         <p className="meta-line" style={{ marginTop: 12 }}>App version: {meta?.version ?? '0.0.0'}</p>
       </Panel>
+
+
     </div>
   );
 }

@@ -12,6 +12,15 @@ Newest first. One entry per finished task or meaningful decision. Keep entries s
 - Removed: ...
 ```
 
+## 2026-12-07 - v0.16.0 (Phase 0 stabilization: honest scan/proof states)
+
+- Fixed: `security_gate` no longer reports a real scan pass by default; it records scanner/scan evidence as `not_run/simulated` until an actual scan is executed.
+- Fixed: proof scoring now requires real scan evidence for the Security check. Missing scan evidence earns 0 (no fake 100/green).
+- Fixed: scan results now report scanner status honestly (local builtin-sast + import-metadata gitleaks run; Semgrep/Trivy/OSV-Scanner reported `not_run` when binaries are not configured). Blocked scans mark the gate/run failed.
+- Fixed: `/runs/{id}/security/scan` accepts legacy `scope: "run"` (normalized to `full`) for client compatibility.
+- Changed: Security/Audit/Build UI labels simulated/demo/local-rule evidence clearly; scan UI shows per-scanner ran/not-run status.
+- Verified: `pytest -q tests/test_proof.py tests/test_security.py` PASS (DB env set); full keyless backend suite PASS (97 passed, 39 skipped); `npx tsc --noEmit` PASS; `python -m scripts.demo_check --base-url http://127.0.0.1:8000` PASS.
+
 ## 2026-12-05 — v0.15.1 (CI runs the real image; honest LLM status)
 
 - Added: CD `container` job pulls the built image, starts it with Postgres, and smokes health, the served UI, demo sign-in, tenant bootstrap, project creation, a full run (`passed`, 12/12, proof 100), audit chain (51 events), run history and `meta/config`

@@ -36,7 +36,12 @@ class FindingDetailOut(FindingOut):
 
 
 class ScanIn(BaseModel):
-    scope: Literal["changed", "full"] = "full"
+    scope: Literal["changed", "full", "run"] = "full"
+
+    @property
+    def normalized_scope(self) -> str:
+        # Backward compat: older clients sent "run".
+        return "full" if self.scope == "run" else self.scope
 
 
 class ScanOut(BaseModel):
@@ -52,6 +57,7 @@ class ScanOut(BaseModel):
     duration_ms: int = 0
     blocked: bool = False
     simulated: bool = True
+    scanners: list[dict[str, object]] = Field(default_factory=list)
 
 
 class FixPromptOut(BaseModel):
@@ -115,3 +121,46 @@ class IsolationCheckOut(BaseModel):
     tables_checked: int = 0
     passed: bool = True
     simulated: bool = True
+
+
+class FindingStatusPatchIn(BaseModel):
+    status: Literal["open", "fixed", "ignored", "false_positive", "accepted_risk", "needs_review"]
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class FindingStatusOut(BaseModel):
+    id: UUID
+    status: str
+    reason: str | None = None
+    updated: bool = True
+
+
+class ScanHistoryOut(BaseModel):
+    id: UUID
+    run_id: UUID
+    scope: str
+    status: str
+    high: int
+    medium: int
+    low: int
+    duration_ms: int
+    created_at: datetime
+
+
+class SbomComponentOut(BaseModel):
+    name: str
+    version: str | None = None
+    ecosystem: str
+    purl: str | None = None
+    license: str | None = None
+
+
+class SbomOut(BaseModel):
+    format: Literal["cyclonedx-json"] = "cyclonedx-json"
+    spec_version: str = "1.5"
+    project_id: UUID
+    import_id: UUID | None = None
+    component_count: int = 0
+    components: list[SbomComponentOut] = Field(default_factory=list)
+    generated_at: datetime
+    simulated: bool = False

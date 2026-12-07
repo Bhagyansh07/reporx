@@ -30,8 +30,12 @@ from app.schemas.security import (
     RlsTestOut,
     ScanIn,
     ScanOut,
+    FindingStatusPatchIn,
+    FindingStatusOut,
+    ScanHistoryOut,
 )
 from app.services.security import (
+    compare_scans,
     DEFAULT_APPROVAL_RULES,
     DEFAULT_EGRESS_ALLOWLIST,
     DEFAULT_SCAN_POLICY,
@@ -85,8 +89,8 @@ async def scan(
     principal: EditorPrincipal,
 ) -> ScanOut:
     db = _require_db(session)
-    scan_record, findings, blocked = await scan_run(
-        db, tenant_id=principal.tenant_id, run_id=run_id, scope=payload.scope
+    scan_record, findings, blocked, scanners = await scan_run(
+        db, tenant_id=principal.tenant_id, run_id=run_id, scope=payload.normalized_scope
     )
     counts = finding_counts(findings)
     return ScanOut(
@@ -101,10 +105,68 @@ async def scan(
         low=counts["low"],
         duration_ms=scan_record.duration_ms,
         blocked=blocked,
-        simulated=get_settings().demo_mode,
+        simulated=not any(s.get("real") and s.get("status") == "ran" for s in scanners),
+        scanners=scanners,
     )
 
 
+
+
+@router.get("/runs/{run_id}/report")
+async def export_report(
+    run_id: UUID,
+    session: DbSession,
+    principal: ViewerPrincipal,
+    format: Annotated[Literal["html", "json"], Query()] = "html",
+):
+    """Evidence-based report export (HTML/JSON). PDF can be added when reportlab is configured."""
+    db = _require_db(session)
+    findings = await list_findings(db, tenant_id=principal.tenant_id, run_id=run_id)
+    items = [_finding_out(f).model_dump(mode="json") for f in findings]
+    counts = finding_counts(findings)
+    if format == "json":
+        return {"run_id": str(run_id), "counts": counts, "findings": items, "simulated": True}
+    # simple honest HTML
+    rows = "".join(
+        f"<tr><td>{f['severity']}</td><td>{f['scanner']}</td><td>{f['rule']}</td><td>{(f.get('file') or '')}</td><td>{(f.get('line') or '')}</td><td>{f['message']}</td></tr>"
+        for f in items
+    ) or '<tr><td colspan="6">No findings recorded.</td></tr>'
+    html = f"""<!doctype html><html><head><meta charset='utf-8'><title>RepoRx Report {run_id}</title>
+    <style>body{{font-family:system-ui,Arial,sans-serif;margin:24px;color:#1f2937}} table{{border-collapse:collapse;width:100%}} th,td{{border:1px solid #ddd;padding:8px;font-size:13px;vertical-align:top}} th{{background:#f7f7f5;text-align:left}} .muted{{color:#6b7280}}</style></head>
+    <body><h1>RepoRx Security Report</h1><p class='muted'>Run: {run_id}. Evidence-based export. Demo/local-rule scans may be labeled simulated; missing scanners are reported as not run.</p>
+    <p><strong>Findings:</strong> {len(items)} (critical {counts['critical']}, high {counts['high']}, medium {counts['medium']}, low {counts['low']}, info {counts['info']})</p>
+    <table><thead><tr><th>Severity</th><th>Scanner</th><th>Rule</th><th>File</th><th>Line</th><th>Message</th></tr></thead><tbody>{rows}</tbody></table></body></html>"""
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(content=html)
+@router.get("/runs/{run_id}/security/findings/export")
+async def export_findings(
+    run_id: UUID,
+    session: DbSession,
+    principal: ViewerPrincipal,
+    format: Annotated[Literal["json", "sarif"], Query()] = "json",
+):
+    db = _require_db(session)
+    findings = await list_findings(db, tenant_id=principal.tenant_id, run_id=run_id)
+    items = [_finding_out(f).model_dump(mode="json") for f in findings]
+    if format == "sarif":
+        sarif = {
+            "version": "2.1.0",
+            "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+            "runs": [{
+                "tool": {"driver": {"name": "RepoRx", "informationUri": "https://github.com/Bhagyansh07/reporx", "rules": []}},
+                "results": [
+                    {
+                        "ruleId": f["rule"],
+                        "level": {"critical":"error","high":"error","medium":"warning","low":"note","info":"note"}.get(str(f["severity"]),"warning"),
+                        "message": {"text": f["message"]},
+                        "locations": ([{"physicalLocation": {"artifactLocation": {"uri": f["file"]}, "region": {"startLine": f["line"]}}}] if f.get("file") else []),
+                        "properties": {"scanner": f["scanner"], "severity": f["severity"], "status": f["status"], "finding_id": f["id"]},
+                    } for f in items
+                ],
+            }],
+        }
+        return sarif
+    return {"run_id": str(run_id), "format": "json", "count": len(items), "findings": items}
 @router.get("/runs/{run_id}/security/findings", response_model=list[FindingOut])
 async def run_findings(
     run_id: UUID,
@@ -137,6 +199,46 @@ async def finding_detail(
         fix_prompt=prompt,
     )
 
+
+
+@router.patch("/security/findings/{finding_id}", response_model=FindingStatusOut)
+async def patch_finding_status(
+    finding_id: UUID,
+    payload: FindingStatusPatchIn,
+    session: DbSession,
+    principal: EditorPrincipal,
+) -> FindingStatusOut:
+    db = _require_db(session)
+    finding = await get_finding(db, tenant_id=principal.tenant_id, finding_id=finding_id)
+    finding.status = payload.status
+    # store reason in fix_prompt field? no; append to message metadata via snippet? better keep message; for now store reason in fix_prompt prefix only if present
+    if payload.reason:
+        finding.fix_prompt = ((finding.fix_prompt or "") + f"\n\n[status_reason]\n{payload.reason}").strip()
+    await db.flush()
+    return FindingStatusOut(id=finding.id, status=finding.status, reason=payload.reason, updated=True)
+
+
+
+@router.get("/runs/{run_id}/security/compare")
+async def compare_run_scans(
+    run_id: UUID,
+    session: DbSession,
+    principal: ViewerPrincipal,
+):
+    db = _require_db(session)
+    return await compare_scans(db, tenant_id=principal.tenant_id, run_id=run_id)
+
+@router.get("/runs/{run_id}/security/scans", response_model=list[ScanHistoryOut])
+async def scan_history(
+    run_id: UUID,
+    session: DbSession,
+    principal: ViewerPrincipal,
+):
+    db = _require_db(session)
+    from app.models.security import Scan
+    from sqlalchemy import select
+    rows = (await db.execute(select(Scan).where(Scan.tenant_id == principal.tenant_id, Scan.run_id == run_id).order_by(Scan.created_at.desc()).limit(20))).scalars().all()
+    return [ScanHistoryOut(id=r.id, run_id=r.run_id, scope=r.scope, status=r.status, high=r.high, medium=r.medium, low=r.low, duration_ms=r.duration_ms, created_at=r.created_at) for r in rows]
 
 @router.post("/security/findings/{finding_id}/fix-prompt", response_model=FixPromptOut)
 async def generate_fix_prompt(

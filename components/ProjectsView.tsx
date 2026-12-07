@@ -48,6 +48,13 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
   const [githubUrl, setGithubUrl] = useState('');
   const [githubRef, setGithubRef] = useState('');
   const [imports, setImports] = useState<ImportRecord[]>([]);
+  const [intel, setIntel] = useState<any>(null);
+  const [sbom, setSbom] = useState<any>(null);
+  const [aiQuestion, setAiQuestion] = useState('What are the main security and architecture risks in this codebase?');
+  const [aiAnswer, setAiAnswer] = useState<any>(null);
+  const [busyIntel, setBusyIntel] = useState('');
+  const push = (msg: string, _tone?: string) => { setImportError(_tone==='bad'?msg:null); console.log(msg); };
+  const errMsg = (e:any) => (e?.message || String(e));
   const [importBusy, setImportBusy] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -86,6 +93,25 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
     setImports(data);
   }
 
+
+  async function loadIntelligence(): Promise<void> {
+    if (!activeProjectId) return;
+    setBusyIntel('intel');
+    try { const r = await api.getProjectIntelligence(token!, activeProjectId); setIntel(r); push('Intelligence loaded (static/heuristic).'); }
+    catch(e){ push(errMsg(e),'bad'); } finally { setBusyIntel(''); }
+  }
+  async function loadSbom(): Promise<void> {
+    if (!activeProjectId) return;
+    setBusyIntel('sbom');
+    try { const r = await api.getProjectSbom(token!, activeProjectId); setSbom(r); push('SBOM generated from manifests.'); }
+    catch(e){ push(errMsg(e),'bad'); } finally { setBusyIntel(''); }
+  }
+  async function runAiReview(): Promise<void> {
+    if (!activeProjectId) return;
+    setBusyIntel('ai');
+    try { const r = await api.aiReview(token!, activeProjectId, {question: aiQuestion, provider_mode: 'auto'}); setAiAnswer(r); push(r.simulated ? 'AI review returned (template/fallback, labeled simulated).' : 'AI review returned.'); }
+    catch(e){ push(errMsg(e),'bad'); } finally { setBusyIntel(''); }
+  }
   async function onGithubImport() {
     if (!activeProjectId || !token || githubUrl.trim().length < 8) return;
     setImportError(null);
@@ -294,6 +320,28 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
               </div>
             </div>
           )}
+
+        <Panel title="Codebase intelligence / SBOM / AI review">
+          <p className="muted small">Use the actions below after importing a repo. Results are evidence-based and labeled when simulated.</p>
+          <div className="actions" style={{marginBottom:10}}>
+            <button className="btn btn-secondary btn-sm" onClick={() => void loadIntelligence()} disabled={!activeProjectId || busyIntel==='intel'}>{busyIntel==='intel'?'Loading...':'Load intelligence'}</button>
+            <button className="btn btn-subtle btn-sm" onClick={() => void loadSbom()} disabled={!activeProjectId || busyIntel==='sbom'}>{busyIntel==='sbom'?'Building...':'Generate SBOM'}</button>
+            {activeProjectId && <a className="btn btn-subtle btn-sm" href={`${process.env.NEXT_PUBLIC_API_URL ?? ''}/api/projects/${activeProjectId}/sbom`} target="_blank" rel="noreferrer">Open SBOM JSON</a>}
+          </div>
+          {intel && <div className="muted-note" style={{marginBottom:10}}>
+            <div><strong>Import:</strong> {intel.import_id || 'none'} ({intel.status}) ? <strong>Files:</strong> {intel.files} ? <strong>Languages:</strong> {(intel.languages||[]).join(', ') || 'unknown'}</div>
+            <div><strong>Frameworks (heuristic):</strong> {(intel.frameworks||[]).map((f:any)=>f.name).join(', ') || 'none detected'}</div>
+            <div><strong>Routes:</strong> {(intel.routes||[]).length} ? <strong>Models:</strong> {(intel.models||[]).length} ? <strong>Symbols:</strong> {(intel.symbols||[]).length}</div>
+            <div><strong>Graph:</strong> {(intel.graph?.nodes||[]).length} nodes / {(intel.graph?.edges||[]).length} edges ({intel.graph?.mode})</div>
+            {(intel.limitations||[]).slice(0,3).map((l:string)=><div key={l}>? {l}</div>)}
+          </div>}
+          {sbom && <p className="muted small">SBOM {sbom.format} {sbom.spec_version}: {sbom.component_count} components (manifest-based). {sbom.import_id ? `Import ${sbom.import_id}` : 'No import'}.</p>}
+          <div style={{marginTop:12}}>
+            <label className="field"><span className="field-label">Ask AI review (uses indexed context)</span><textarea className="textarea" rows={3} value={aiQuestion} onChange={(e)=>setAiQuestion(e.target.value)} /></label>
+            <div className="actions" style={{marginTop:8}}><button className="btn btn-primary btn-sm" onClick={() => void runAiReview()} disabled={!activeProjectId || busyIntel==='ai' || !aiQuestion.trim()}>{busyIntel==='ai'?'Reviewing...':'Run AI review'}</button></div>
+            {aiAnswer && <div className="muted-note" style={{marginTop:10, whiteSpace:'pre-wrap'}}><strong>{aiAnswer.simulated ? 'Simulated/fallback' : `Provider: ${aiAnswer.provider || 'unknown'}`}</strong>{aiAnswer.model ? ` (${aiAnswer.model})` : ''}{aiAnswer.context_files?.length ? ` ? Context: ${aiAnswer.context_files.join(', ')}` : ''}\n\n{aiAnswer.answer}</div>}
+          </div>
+        </Panel>
         </Panel>
       </div>
 

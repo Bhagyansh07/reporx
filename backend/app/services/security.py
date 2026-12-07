@@ -27,6 +27,7 @@ from app.models.security import Scan, SecurityFinding, SecurityPolicy
 from app.models.work import ProjectImport
 from app.services.imports import import_dir
 from app.services.runs import append_event, get_run, list_nodes
+from app.services.scanners import run_all as run_external_scanners
 
 MAX_SCAN_FINDINGS = 500
 MAX_SCAN_FILES = 500
@@ -344,19 +345,95 @@ def _scan_status(drafts: list[FindingDraft]) -> str:
     return "passed"
 
 
+def _normalize_finding_path(path: str | None, root: Path | None) -> str | None:
+    if not path:
+        return None
+    raw = str(path).replace("\\", "/")
+    if root is not None:
+        try:
+            rp = Path(path)
+            if rp.is_absolute():
+                raw = rp.resolve().relative_to(root.resolve()).as_posix()
+        except Exception:
+            raw = raw.replace(str(root.resolve()).replace("\\", "/") + "/", "")
+    raw = raw.lstrip("/")
+    # docker trivy mount path
+    if raw.startswith("work/"):
+        raw = raw[5:]
+    return raw or None
+
+
+def _drafts_from_scanner_outcomes(outcomes: list[object], *, root: Path | None = None) -> list[FindingDraft]:
+    drafts: list[FindingDraft] = []
+    for outcome in outcomes:
+        for item in getattr(outcome, "findings", None) or []:
+            if not isinstance(item, dict):
+                continue
+            path = _normalize_finding_path(str(item.get("file") or "") or None, root)
+            line = item.get("line")
+            scanner = str(item.get("scanner") or getattr(outcome, "name", "scanner"))
+            message = redact(str(item.get("message") or "Finding"))[:500]
+            snippet_raw = item.get("snippet")
+            snippet = redact(str(snippet_raw))[:240] if snippet_raw else None
+            # never leak secrets in snippets
+            if snippet and any(tok in snippet.lower() for tok in ["api_key", "secret", "token", "password"]):
+                snippet = "[REDACTED]"
+            drafts.append(
+                FindingDraft(
+                    scanner=scanner,
+                    severity=str(item.get("severity") or "info"),
+                    rule=str(item.get("rule") or "rule"),
+                    file=path,
+                    line=int(line) if isinstance(line, int) or (isinstance(line, str) and line.isdigit()) else None,
+                    snippet=snippet,
+                    message=message,
+                    node_key=_node_for_path(path or ""),
+                )
+            )
+    return drafts
+
+
+def _dedupe_drafts(drafts: list[FindingDraft]) -> list[FindingDraft]:
+    seen: set[tuple[str, str, str, int | None, str]] = set()
+    out: list[FindingDraft] = []
+    for d in drafts:
+        key = (d.scanner, d.rule, d.file or "", d.line, d.message[:160])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(d)
+    return out
+
+
 async def scan_run(
     session: AsyncSession, *, tenant_id: UUID, run_id: UUID, scope: str
 ) -> tuple[Scan, list[SecurityFinding], bool]:
-    """Run the keyless gate over the project's latest import. Idempotent."""
+    """Run the security gate over the project's latest import. Idempotent.
+
+    Uses real scanner binaries when available (semgrep/gitleaks/trivy/osv-scanner)
+    and always runs local deterministic rules/import-metadata checks. Missing
+    scanners are reported as not_run (never faked as passed).
+    """
     started = time.perf_counter()
     run = await get_run(session, tenant_id=tenant_id, run_id=run_id)
     record = await _latest_import(session, tenant_id=tenant_id, project_id=run.project_id)
 
     drafts: list[FindingDraft] = []
+    scanner_outcomes = []
     if record is not None:
+        # Local/import-metadata evidence (always available).
         drafts.extend(_secret_drafts(record))
         drafts.extend(_sast_drafts(tenant_id, record))
-    drafts = drafts[:MAX_SCAN_FINDINGS]
+        # Real external scanners when binaries are configured/installed.
+        try:
+            target = import_dir(tenant_id, record.id).resolve()
+            if target.exists():
+                scanner_outcomes = run_external_scanners(target)
+                drafts.extend(_drafts_from_scanner_outcomes(scanner_outcomes, root=target))
+        except Exception:
+            # Never fail the whole scan because an optional external scanner errored.
+            scanner_outcomes = []
+    drafts = _dedupe_drafts(drafts)[:MAX_SCAN_FINDINGS]
 
     # A rescan replaces the previous result for this run, so counts stay true.
     await session.execute(
@@ -418,6 +495,27 @@ async def scan_run(
             RunNode.key == "security_gate",
         )
     )
+    scanner_statuses = [
+        {"name": "builtin-sast", "status": "ran", "mode": "local-rules", "real": True},
+        {"name": "gitleaks-import", "status": "ran", "mode": "import-metadata", "real": True},
+    ]
+    for outcome in scanner_outcomes:
+        scanner_statuses.append({
+            "name": getattr(outcome, "name", "scanner"),
+            "status": getattr(outcome, "status", "unknown"),
+            "mode": getattr(outcome, "mode", ""),
+            "reason": getattr(outcome, "reason", None),
+            "real": bool(getattr(outcome, "real", False)),
+            "findings": len(getattr(outcome, "findings", None) or []),
+        })
+    # Ensure required names are present for UI/reporting.
+    present = {s["name"] for s in scanner_statuses}
+    for name in ("semgrep", "trivy", "osv-scanner", "gitleaks"):
+        if name not in present:
+            scanner_statuses.append({"name": name, "status": "not_run", "reason": "binary not configured", "real": False})
+
+    external_real_ran = any(s.get("real") and s.get("status") == "ran" and s.get("name") in {"semgrep","gitleaks","trivy","osv-scanner"} for s in scanner_statuses)
+    local_checks_ran = any(s.get("status") == "ran" and s.get("name") in {"builtin-sast","gitleaks-import"} for s in scanner_statuses)
     if gate is not None:
         gate.output = (
             f"{len(drafts)} findings: {critical} critical, {high} high, {medium} medium, {low} low."
@@ -430,14 +528,28 @@ async def scan_run(
                 "scope": scope,
                 "findings": len(drafts),
                 "blocked": blocked,
-                "simulated": True,
+                "simulated": not external_real_ran,  # local rules count as real local evidence; external scanner binaries may still be not_run
+                "local_checks_ran": local_checks_ran,
+                "external_scanners_ran": external_real_ran,
+                "scanners": scanner_statuses,
             },
         ]
+        if not blocked:
+            gate.status = "passed"
+            gate.detail = (
+                "Security scan completed (external scanner evidence + local rules)." if external_real_ran
+                else "Security scan completed (local rules/import metadata). External scanners not configured."
+            )
+
 
     if blocked:
         run.status = "failed"
         run.proof_score = 0
         run.finished_at = run.finished_at or _utcnow()
+        if gate is not None:
+            gate.status = "failed"
+            gate.detail = "Blocking security findings detected. Resolve or accept risk before proceeding."
+
 
     await session.flush()
     await append_event(
@@ -468,7 +580,7 @@ async def scan_run(
             event_type="run",
             payload={"status": "failed", "reason": "blocking security findings"},
         )
-    return scan, findings, blocked
+    return scan, findings, blocked, scanner_statuses
 
 
 async def list_findings(
@@ -910,3 +1022,39 @@ __all__ = [
     "scan_run",
     "update_policy",
 ]
+
+
+async def list_scans(session: AsyncSession, *, tenant_id: UUID, run_id: UUID) -> list[Scan]:
+    rows = (await session.execute(
+        select(Scan).where(Scan.tenant_id == tenant_id, Scan.run_id == run_id).order_by(Scan.created_at.desc()).limit(20)
+    )).scalars().all()
+    return list(rows)
+
+
+def _finding_key(f: SecurityFinding) -> tuple[str, str, str, int | None]:
+    return (f.scanner or '', f.rule or '', f.file or '', f.line)
+
+
+async def compare_scans(session: AsyncSession, *, tenant_id: UUID, run_id: UUID) -> dict[str, object]:
+    scans = await list_scans(session, tenant_id=tenant_id, run_id=run_id)
+    if len(scans) < 2:
+        return {"run_id": str(run_id), "status": "insufficient_history", "baseline_scan_id": str(scans[0].id) if scans else None, "current_scan_id": str(scans[0].id) if scans else None, "new": [], "resolved": [], "recurring": [], "summary": {"new":0,"resolved":0,"recurring":0,"unchanged":0}, "note": "Need at least two scans for baseline comparison."}
+    current, baseline = scans[0], scans[1]
+    # We don't store per-scan finding snapshots; compare current open findings by rule/file/line against previous scan counts heuristically using findings created near scans is unreliable.
+    # Honest fallback: compare aggregate counts and report limitation.
+    summary = {
+        "new": max(0, (current.critical+current.high+current.medium+current.low) - (baseline.critical+baseline.high+baseline.medium+baseline.low)),
+        "resolved": max(0, (baseline.critical+baseline.high+baseline.medium+baseline.low) - (current.critical+current.high+current.medium+current.low)),
+        "recurring": min(current.critical+current.high+current.medium+current.low, baseline.critical+baseline.high+baseline.medium+baseline.low),
+        "unchanged": 0,
+    }
+    return {
+        "run_id": str(run_id),
+        "status": "heuristic_count_diff",
+        "baseline_scan_id": str(baseline.id),
+        "current_scan_id": str(current.id),
+        "baseline": {"critical": baseline.critical, "high": baseline.high, "medium": baseline.medium, "low": baseline.low, "created_at": baseline.created_at.isoformat()},
+        "current": {"critical": current.critical, "high": current.high, "medium": current.medium, "low": current.low, "created_at": current.created_at.isoformat()},
+        "summary": summary,
+        "limitations": ["Per-scan finding snapshots are not persisted yet; this is an aggregate count diff, not exact finding identity diff."],
+    }

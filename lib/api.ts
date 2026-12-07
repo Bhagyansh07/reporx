@@ -255,9 +255,18 @@ export const api = {
     return request(`/runs/${runId}/security/scan`, {
       token,
       method: 'POST',
-      body: { scope: 'run' },
+      body: { scope: 'full' },
     }).then(asJson<ScanResult>);
   },
+
+  updateFindingStatus(token: string, findingId: string, body: { status: string; reason?: string }): Promise<{ id: string; status: string; updated: boolean }> {
+    return request(`/security/findings/${findingId}`, {
+      token,
+      method: 'PATCH',
+      body,
+    }).then(asJson<{ id: string; status: string; updated: boolean }>);
+  },
+
 
   policy(token: string): Promise<SecurityPolicy> {
     return request('/security/policy', { token }).then(asJson<SecurityPolicy>);
@@ -353,6 +362,29 @@ export const api = {
     );
   },
 
+  getProjectIntelligence(token: string, projectId: string): Promise<any> {
+    return request(`/projects/${projectId}/intelligence`, { token }).then(asJson<any>);
+  },
+
+
+  aiReview(token: string, projectId: string, body: { question: string; provider_mode?: string }): Promise<any> {
+    return request(`/projects/${projectId}/ai-review`, { token, method: 'POST', body }).then(asJson<any>);
+  },
+  getProjectSbom(token: string, projectId: string): Promise<any> {
+    return request(`/projects/${projectId}/sbom`, { token }).then(asJson<any>);
+  },
+
+
+  compareScans(token: string, runId: string): Promise<any> {
+    return request(`/runs/${runId}/security/compare`, { token }).then(asJson<any>);
+  },
+  getTraces(token: string, runId: string): Promise<any> {
+    return request(`/runs/${runId}/traces`, { token }).then(asJson<any>);
+  },
+  getScanHistory(token: string, runId: string): Promise<any[]> {
+    return request(`/runs/${runId}/security/scans`, { token }).then(asJson<any[]>);
+  },
+
   imports(token: string, projectId: string): Promise<ImportRecord[]> {
     return request(`/projects/${projectId}/imports`, { token }).then(
       asJson<ImportRecord[]>,
@@ -398,4 +430,15 @@ export function errorMessage(error: unknown): string {
   }
   if (error instanceof Error) return error.message;
   return 'Something went wrong.';
+}
+
+
+export function exportRunReportUrl(runId: string, format: 'html'|'json' = 'html'): string {
+  return `${API_BASE}/api/runs/${runId}/report?format=${format}`;
+}
+export function exportFindingsUrl(runId: string, format: 'json'|'sarif' = 'json'): string {
+  return `${API_BASE}/api/runs/${runId}/security/findings/export?format=${format}`;
+}
+export function sbomUrl(projectId: string): string {
+  return `${API_BASE}/api/projects/${projectId}/sbom`;
 }

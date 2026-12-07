@@ -171,18 +171,26 @@ def compute_checks(
         _node_passed(by_key, "test"),
         {"node": "test"},
     )
-    security_ok = _node_passed(by_key, "security_gate") and not blocking
+    # Security proof requires actual scan evidence, not just a passed node.
+    gate = by_key.get("security_gate")
+    gate_evidence = list((gate.evidence or [])) if gate else []
+    has_scan_evidence = any(
+        item.get("source") == "scan" and item.get("status") not in {"not_run", "missing", "unavailable"}
+        for item in gate_evidence
+    )
+    security_ok = _node_passed(by_key, "security_gate") and has_scan_evidence and not blocking
     add(
         "security",
-        "SAST + secrets + dependencies clean",
+        "SAST + secrets + dependencies clean (scan evidence required)",
         _WEIGHTS["security"],
         security_ok,
         {
             "node": "security_gate",
             "findings": len(findings),
             "summary": _finding_summary(findings),
+            "scan_evidence": has_scan_evidence,
         },
-        status="fail" if blocking else None,
+        status="fail" if blocking else ("fail" if not has_scan_evidence else None),
     )
     add(
         "rls",

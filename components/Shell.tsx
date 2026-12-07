@@ -15,7 +15,7 @@ const NAV: Array<{ key: ViewKey; code: string; label: string; sub: string }> = [
 
 function Brand() {
   return (
-    <div className="brand">
+    <a className="brand" href="/" style={{textDecoration:'none', color:'inherit'}}>
       <span className="brand-mark" aria-hidden="true">
         <span />
         <span />
@@ -26,7 +26,7 @@ function Brand() {
         <strong>RepoRx</strong>
         <small>idea to build report</small>
       </span>
-    </div>
+    </a>
   );
 }
 

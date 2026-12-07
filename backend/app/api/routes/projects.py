@@ -9,6 +9,9 @@ from fastapi import APIRouter
 from app.api.deps import DbSession, EditorPrincipal, OwnerPrincipal, ViewerPrincipal
 from app.core.errors import ApiError
 from app.schemas.projects import DeleteOut, ProjectCreateIn, ProjectOut, ProjectPatchIn
+from app.services.sbom import build_sbom
+from app.services.ai_review import ai_review
+from app.services.intelligence import project_intelligence
 from app.services.projects import (
     create_project,
     delete_project,
@@ -94,3 +97,44 @@ async def remove_project(
     _require_db(session)
     await delete_project(session, tenant_id=principal.tenant_id, project_id=project_id)
     return DeleteOut(deleted=True)
+
+
+@router.get("/projects/{project_id}/sbom")
+async def project_sbom(
+    project_id: UUID,
+    session: DbSession,
+    principal: ViewerPrincipal,
+):
+    _require_db(session)
+    await get_project(session, tenant_id=principal.tenant_id, project_id=project_id)
+    return await build_sbom(session, tenant_id=principal.tenant_id, project_id=project_id)
+
+
+@router.get("/projects/{project_id}/intelligence")
+async def project_intel(
+    project_id: UUID,
+    session: DbSession,
+    principal: ViewerPrincipal,
+):
+    _require_db(session)
+    await get_project(session, tenant_id=principal.tenant_id, project_id=project_id)
+    return await project_intelligence(session, tenant_id=principal.tenant_id, project_id=project_id)
+
+
+from pydantic import BaseModel, Field
+
+class AIReviewIn(BaseModel):
+    question: str = Field(min_length=3, max_length=4000)
+    provider_mode: str = Field(default='auto')
+
+
+@router.post("/projects/{project_id}/ai-review")
+async def project_ai_review(
+    project_id: UUID,
+    payload: AIReviewIn,
+    session: DbSession,
+    principal: ViewerPrincipal,
+):
+    _require_db(session)
+    await get_project(session, tenant_id=principal.tenant_id, project_id=project_id)
+    return await ai_review(session, tenant_id=principal.tenant_id, project_id=project_id, question=payload.question, provider_mode=payload.provider_mode)
