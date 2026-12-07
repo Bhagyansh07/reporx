@@ -1,4 +1,4 @@
-export type ViewKey = 'build' | 'projects' | 'advanced';
+export type ViewKey = 'overview' | 'architecture' | 'security' | 'ai_review' | 'runtime' | 'history' | 'integrations' | 'build' | 'projects' | 'advanced';
 
 export type RunStatus = 'queued' | 'running' | 'blocked' | 'passed' | 'failed' | 'cancelled';
 export type NodeStatus =

@@ -8,9 +8,13 @@ import { API_BASE } from '../lib/api';
 import { Badge, Button, StatusDot, formatTime, toneForStatus } from './ui';
 
 const NAV: Array<{ key: ViewKey; code: string; label: string; sub: string }> = [
-  { key: 'build', code: '1', label: 'Build', sub: 'idea to working report' },
-  { key: 'projects', code: '2', label: 'Projects', sub: 'saved projects and imports' },
-  { key: 'advanced', code: '3', label: 'Advanced', sub: 'connections, checks, records' },
+  { key: 'overview', code: '1', label: 'Overview', sub: 'project state and evidence' },
+  { key: 'architecture', code: '2', label: 'Architecture', sub: 'graph, routes, models, deps' },
+  { key: 'security', code: '3', label: 'Security & Quality', sub: 'real scanners, findings, policy' },
+  { key: 'ai_review', code: '4', label: 'AI Review & Fix', sub: 'context-grounded review' },
+  { key: 'runtime', code: '5', label: 'Runtime', sub: 'traces only when ingested' },
+  { key: 'history', code: '6', label: 'History & Reports', sub: 'runs, scans, exports' },
+  { key: 'integrations', code: '7', label: 'Integrations', sub: 'GitHub/LLM/MCP/OTel status' },
 ];
 
 function Brand() {

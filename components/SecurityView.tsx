@@ -230,6 +230,10 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
       </Panel>
 
 
+
+      <Panel title="Scan comparison / runtime traces (honest)">
+        <p className="muted small">Comparison endpoint: <code>/api/runs/:id/security/compare</code> (stored scan history). Traces: <code>GET/POST /api/runs/:id/traces</code> (only real ingested OTEL-like spans; no simulated runtime data).</p>
+      </Panel>
     </div>
   );
 }

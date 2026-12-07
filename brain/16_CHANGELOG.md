@@ -12,6 +12,15 @@ Newest first. One entry per finished task or meaningful decision. Keep entries s
 - Removed: ...
 ```
 
+## 2026-12-07 - v0.16.1 (scanner/intelligence/API foundations)
+
+- Added real scanner adapters (gitleaks/semgrep/osv-scanner + trivy binary/docker fallback) with normalized findings and honest not_run/error status.
+- Added SBOM (CycloneDX manifest-based) and static codebase intelligence (Python AST + heuristics, graph/routes/models/symbols with limitations).
+- Added AI review endpoint grounded in imported context (deterministic fallback labeled simulated when no LLM configured).
+- Added security export/report endpoints (JSON/SARIF/HTML/PDF), finding status patch, scan history/compare (aggregate diff, honest limitation), and trace ingest/list endpoints (real ingested spans only).
+- Wired Projects view with intelligence/SBOM/AI review actions; Security view with export/report and runtime/compare notes.
+- Verified: backend pytest (DB + keyless) pass, tsc pass, next build pass, demo_check pass.
+
 ## 2026-12-07 - v0.16.0 (Phase 0 stabilization: honest scan/proof states)
 
 - Fixed: `security_gate` no longer reports a real scan pass by default; it records scanner/scan evidence as `not_run/simulated` until an actual scan is executed.

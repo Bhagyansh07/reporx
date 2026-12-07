@@ -25,7 +25,7 @@ def _require_db(session):
 @router.post("/runs/{run_id}/traces/ingest")
 async def ingest_traces(run_id: UUID, payload: dict[str, Any], session: DbSession, principal: EditorPrincipal):
     db = _require_db(session)
-    run = await db.scalar(select(Run).where(Run.tenant_id == principal.tenant_id, Run.id == run_id))
+    run = (await db.execute(select(Run).where(Run.tenant_id == principal.tenant_id, Run.id == run_id))).scalar_one_or_none()
     if run is None:
         raise ApiError("NOT_FOUND", "Run not found.", 404)
     spans = payload.get("spans") or payload.get("resourceSpans") or []
