@@ -8,7 +8,6 @@ import {
   Button,
   Empty,
   Field,
-  KeyValue,
   Meter,
   Panel,
   StatusDot,
@@ -19,14 +18,47 @@ import {
   toneForStatus,
 } from './ui';
 
-const TEMPLATES = ['clinic', 'web-app', 'saas', 'ecommerce', 'internal', 'hackathon'];
+const TEMPLATES = [
+  { value: 'web-app', label: 'Web app' },
+  { value: 'saas', label: 'SaaS' },
+  { value: 'internal', label: 'Internal tool' },
+  { value: 'ecommerce', label: 'E-commerce' },
+  { value: 'clinic', label: 'Clinic / booking' },
+  { value: 'hackathon', label: 'Hackathon demo' },
+];
 
 function summaryFromMarkdown(markdown: string): string {
   const lines = markdown
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith('#') && !line.startsWith('-') && !line.startsWith('|'));
-  return lines.slice(0, 3).join(' ').slice(0, 360);
+  return lines.slice(0, 3).join(' ').slice(0, 420);
+}
+
+function humanRunStatus(status?: string) {
+  switch (status) {
+    case 'passed': return 'Build finished';
+    case 'failed': return 'Build failed';
+    case 'running': return 'Build is running';
+    case 'queued': return 'Build is queued';
+    case 'blocked': return 'Build needs attention';
+    case 'cancelled': return 'Build cancelled';
+    default: return 'No build yet';
+  }
+}
+
+function checklistLabel(name: string) {
+  const labels: Record<string, string> = {
+    'artifact exists': 'App files were created',
+    'manifest exists': 'Build manifest was created',
+    'health endpoint responds': 'App health check passed',
+    'health payload exposes db field': 'App reports database status',
+    'health payload exposes env field': 'App reports environment',
+    'requested table appears in artifact': 'Requested data is in the app',
+    'requested endpoint appears in artifact': 'Requested feature is in the app',
+    'tenant isolation rule present': 'Safety rule is included',
+  };
+  return labels[name] ?? name;
 }
 
 export default function BuildView({ onNavigate }: { onNavigate: (view: ViewKey) => void }) {
@@ -50,454 +82,379 @@ export default function BuildView({ onNavigate }: { onNavigate: (view: ViewKey) 
   } = ws;
 
   const [brief, setBrief] = useState(
-    'Clinic booking app with doctors, slots, patients and invoices. Patients book, staff confirm, invoices stay tenant-scoped.',
+    'A clinic booking app. Patients can book doctor slots, staff can manage appointments, and admins can see invoices and daily reports.'
   );
-  const [template, setTemplate] = useState('clinic');
-  const [docTab, setDocTab] = useState<'requirements' | 'design' | 'tasks'>('requirements');
-
-  const runId = activeRun?.id;
-  const runStatus = activeRun?.status;
+  const [template, setTemplate] = useState('web-app');
+  const [specTab, setSpecTab] = useState<'summary' | 'details'>('summary');
+  const [showLogs, setShowLogs] = useState(false);
 
   useEffect(() => {
-    if (!runId || !runStatus || (runStatus !== 'queued' && runStatus !== 'running')) return;
-    const timer = window.setInterval(() => {
-      void refreshRun();
-    }, 1500);
-    return () => window.clearInterval(timer);
-  }, [refreshRun, runId, runStatus]);
+    if (!spec) return;
+    // keep user's current brief; spec content is shown below
+  }, [spec]);
 
-  const readiness = spec?.readiness ?? analyze?.spec.readiness ?? 0;
-  const summary = spec
-    ? summaryFromMarkdown(spec.requirements_md)
-    : analyze?.spec.summary ?? 'Generate a spec to see the build brief.';
+  const briefOk = brief.trim().length >= 10;
+  const canRun = mode !== 'loading' && Boolean(activeProjectId) && Boolean(spec);
+  const latestChecks: any = proof ? (proof as any) : specChecks;
+    const summary = useMemo(() => (spec ? summaryFromMarkdown([(spec as any).requirements_md, (spec as any).design_md].filter(Boolean).join('\n')) : ''), [spec]);
 
-  const document = useMemo(() => {
-    if (!spec) return '';
-    if (docTab === 'design') return spec.design_md;
-    if (docTab === 'tasks') return spec.tasks_md;
-    return spec.requirements_md;
-  }, [docTab, spec]);
+  const checkItems = ((latestChecks as any)?.checks ?? []) as any[];
+  const passedChecks = checkItems.filter((c: any) => c.passed === true || c.status === 'pass' || (c.earned ?? 0) > 0).length;
+  const totalChecks = checkItems.length;
+  const hasBuild = Boolean(activeRun);
 
-  const terminal = activeRun ? ['passed', 'failed', 'blocked', 'cancelled'].includes(activeRun.status) : false;
-  const canRun = mode === 'db' && Boolean(activeProjectId) && brief.trim().length > 0;
+  const nextStep = !spec ? 1 : !hasBuild ? 2 : 3;
+
+  async function onGenerate() {
+    await generateSpec(brief, template);
+  }
+
+  async function onStartBuild() {
+    await startRun(brief, template);
+    setShowLogs(true);
+  }
 
   return (
     <div className="view">
       <ViewHead
-        code="01 / BUILD"
-        title="Build console"
-        description="One brief moves through spec, schema, API, sandbox, proof and audit. Every node records its own evidence."
+        code="Step by step"
+        title="Turn your idea into a build report"
+        description="Write what you want to build. RepoRx makes a simple plan, runs a safe demo build, and shows a clear pass/fail report. No AI key needed for demo."
         aside={
-          <div className="head-badges">
-            <Badge tone={mode === 'db' ? 'good' : 'warn'}>
-              {mode === 'db' ? 'postgres workspace' : 'zero-key preview'}
-            </Badge>
-            {activeRun && <Badge tone={toneForStatus(activeRun.status)}>{activeRun.status}</Badge>}
-            {spec?.simulated && <Badge tone="warn">spec simulated</Badge>}
-          </div>
+          activeProject ? (
+            <Badge tone="accent">Project: {activeProject.name}</Badge>
+          ) : (
+            <Badge tone="warn">No project selected</Badge>
+          )
         }
       />
 
-      {mode === 'preview' && (
-        <div className="banner">
-          <strong>Preview mode.</strong> No database is configured, so projects and the run engine are
-          locked. The spec analyzer is real and deterministic; set <code>DATABASE_URL</code> to unlock
-          the full build loop.
+      <div className="step-strip">
+        <div className={`step-pill ${nextStep === 1 ? 'active' : spec ? 'done' : ''}`}>
+          <span className="step-num">1</span>
+          <span>Describe idea</span>
         </div>
-      )}
+        <div className="step-line" />
+        <div className={`step-pill ${nextStep === 2 ? 'active' : hasBuild ? 'done' : ''}`}>
+          <span className="step-num">2</span>
+          <span>Generate plan</span>
+        </div>
+        <div className="step-line" />
+        <div className={`step-pill ${nextStep === 3 ? 'active' : proof ? 'done' : ''}`}>
+          <span className="step-num">3</span>
+          <span>Build &amp; report</span>
+        </div>
+      </div>
 
-      <Panel
-        index="01"
-        title="Brief"
-        actions={
-          <span className="panel-note mono">
-            {brief.trim().length} chars · {template}
-          </span>
-        }
-      >
-        <div className="brief-grid">
-          <textarea
-            className="input textarea brief-input"
-            value={brief}
-            spellCheck={false}
-            rows={6}
-            aria-label="Build brief"
-            onChange={(event) => setBrief(event.target.value)}
-          />
-          <div className="brief-side">
-            <Field label="Template" htmlFor="template">
-              <select
-                id="template"
-                className="input select"
-                value={template}
-                onChange={(event) => setTemplate(event.target.value)}
-              >
-                {TEMPLATES.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
+      <div className="grid-two">
+        <Panel
+          title="1. Describe what you want"
+          actions={<Badge tone={spec ? 'good' : 'muted'}>{spec ? 'Plan ready' : 'Start here'}</Badge>}
+        >
+          <div className="brief-stack">
+            {!activeProject && (
+              <div className="banner">
+                <p><strong>Pick or create a project first.</strong> Your plan and build report will be saved there.</p>
+                <div className="actions" style={{ marginTop: 10 }}>
+                  <Button size="sm" variant="subtle" onClick={() => onNavigate('projects')}>Go to Projects</Button>
+                </div>
+              </div>
+            )}
+
+            <Field
+              label="Your app idea"
+              htmlFor="brief"
+              hint="Use simple words. Example: who uses it, what they can do, and what result you want."
+            >
+              <textarea
+                id="brief"
+                className="input brief-input"
+                rows={6}
+                spellCheck={false}
+                value={brief}
+                onChange={(event) => setBrief(event.target.value)}
+                placeholder="Example: A delivery app where customers place orders, stores accept them, and admins track payments."
+              />
             </Field>
+
+            <div className="brief-grid">
+              <Field label="App type">
+                <div className="chips">
+                  {TEMPLATES.map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      className={`chip${template === item.value ? ' active' : ''}`}
+                      onClick={() => setTemplate(item.value)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+              <Field label="Project">
+                <div className="project-picked">
+                  <strong>{activeProject?.name ?? 'No project selected'}</strong>
+                  <button type="button" className="link-btn" onClick={() => onNavigate('projects')}>
+                    {activeProject ? 'Change' : 'Choose project'}
+                  </button>
+                </div>
+              </Field>
+            </div>
+
             <div className="actions">
               <Button
                 variant="primary"
+                onClick={() => void onGenerate()}
+                disabled={!briefOk}
                 loading={busy === 'spec'}
-                onClick={() => void generateSpec(brief, template)}
               >
-                {mode === 'db' ? 'Generate spec' : 'Preview spec'}
+                {spec ? 'Regenerate plan' : 'Generate plan'}
               </Button>
-              <Button
-                loading={busy === 'run'}
-                disabled={!canRun}
-                onClick={() => void startRun(brief, template)}
-                title={mode === 'db' ? 'Start the run engine' : 'Requires Postgres'}
-              >
-                Run build
-              </Button>
-            </div>
-            <p className="field-hint">
-              {mode === 'db'
-                ? 'Generation is deterministic unless Ollama or a provider key is live. The response says which.'
-                : 'The analyzer needs no key. The run engine needs Postgres, not a paid model.'}
-            </p>
-          </div>
-        </div>
-      </Panel>
-
-      <div className="build-split">
-        <Panel
-          index="02"
-          title="Spec"
-          actions={
-            spec ? (
-              <span className="panel-note mono">
-                v{spec.version} · {spec.open_questions.length} open questions
+              <span className="meta-line">
+                {mode === 'db' ? 'Saved to your workspace.' : 'Demo mode: works without setup.'}
               </span>
-            ) : (
-              <span className="panel-note mono">readiness</span>
-            )
-          }
-        >
-          {!spec && !analyze ? (
-            <Empty title="No spec yet">
-              Enter a brief above. The analyzer turns it into screens, entities, endpoints and risks.
-            </Empty>
-          ) : (
-            <>
-              <div className="readiness">
-                <div>
-                  <p className="kicker">Readiness</p>
-                  <p className="big-number">
-                    {readiness}
-                    <small>/100</small>
-                  </p>
-                </div>
-                <Meter value={readiness} tone={readiness >= 70 ? 'good' : readiness >= 40 ? 'warn' : 'bad'} />
-              </div>
+            </div>
 
-              <p className="summary">{summary}</p>
-
-              {activeProject && (
-                <p className="meta-line">
-                  project <strong>{activeProject.name}</strong> · id <code>{activeProject.id.slice(0, 8)}</code>
-                </p>
-              )}
-
-              <div className="spec-section">
-                <p className="kicker">Screens</p>
-                <div className="chips">
-                  {(spec?.screens ?? analyze?.spec.screens ?? []).map((screen) => (
-                    <span className="chip" key={screen}>
-                      {screen}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="spec-section">
-                <p className="kicker">Entities</p>
-                {spec ? (
-                  <ul className="entity-list">
-                    {spec.entities.map((entity) => (
-                      <li key={entity.name}>
-                        <strong>{entity.name}</strong>
-                        <span>{entity.fields.join(' · ') || 'fields pending'}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div className="chips">
-                    {(analyze?.spec.entities ?? []).map((entity) => (
-                      <span className="chip" key={entity}>
-                        {entity}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="spec-section">
-                <p className="kicker">API map</p>
-                {spec ? (
-                  <div className="table-wrap">
-                    <table className="table compact">
-                      <thead>
-                        <tr>
-                          <th>Method</th>
-                          <th>Path</th>
-                          <th>Purpose</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {spec.api_map.map((route) => (
-                          <tr key={`${route.method}-${route.path}`}>
-                            <td>
-                              <Badge tone="neutral">{route.method}</Badge>
-                            </td>
-                            <td className="mono">{route.path}</td>
-                            <td className="dim">{route.purpose}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <ul className="plain-list">
-                    {(analyze?.spec.apis ?? []).map((item) => (
-                      <li className="mono" key={item}>
-                        {item}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              <div className="spec-section">
-                <p className="kicker">Risks</p>
-                {spec ? (
-                  <ul className="risk-list">
-                    {spec.risks.map((risk) => (
-                      <li key={risk.risk}>
-                        <span>{risk.risk}</span>
-                        <small>{risk.mitigation}</small>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <ul className="risk-list">
-                    {(analyze?.spec.risks ?? []).map((risk) => (
-                      <li key={risk}>
-                        <span>{risk}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              {spec && (
-                <div className="spec-docs">
-                  <div className="tabs" role="tablist" aria-label="Spec documents">
-                    {(['requirements', 'design', 'tasks'] as const).map((tab) => (
-                      <button
-                        key={tab}
-                        type="button"
-                        role="tab"
-                        aria-selected={docTab === tab}
-                        className={`tab${docTab === tab ? ' active' : ''}`}
-                        onClick={() => setDocTab(tab)}
-                      >
-                        {tab}.md
-                      </button>
-                    ))}
-                  </div>
-                  <pre className="doc">{document}</pre>
-                </div>
-              )}
-
-              {specChecks && (
-                <div className="spec-section">
-                  <p className="kicker">Checks</p>
-                  <ul className="check-list">
-                    {specChecks.checks.map((check) => (
-                      <li key={check.id}>
-                        <Badge tone={toneForStatus(check.status)}>{check.status}</Badge>
-                        <span>{check.label}</span>
-                        <small>{check.detail}</small>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </>
-          )}
+            <div className="hint-box">
+              <p className="hint-title">Good to include</p>
+              <ul className="clean-list">
+                <li>Who will use the app (customer, admin, staff).</li>
+                <li>Main thing they should be able to do.</li>
+                <li>Any result you need (report, invoice, booking, dashboard).</li>
+              </ul>
+            </div>
+          </div>
         </Panel>
 
         <Panel
-          index="03"
-          title="Execution"
+          title="2. Your plan"
           actions={
-            activeRun ? (
-              <div className="actions tight">
-                {activeRun.status === 'running' && (
-                  <Button size="sm" onClick={() => void runAction('pause')} loading={busy === 'action:pause'}>
-                    Pause
-                  </Button>
-                )}
-                {activeRun.status === 'blocked' && (
-                  <Button size="sm" onClick={() => void runAction('resume')} loading={busy === 'action:resume'}>
-                    Resume
-                  </Button>
-                )}
-                {activeRun.status === 'failed' && (
-                  <Button size="sm" onClick={() => void runAction('retry')} loading={busy === 'action:retry'}>
-                    Retry
-                  </Button>
-                )}
-                {!terminal && (
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onClick={() => void runAction('cancel')}
-                    loading={busy === 'action:cancel'}
-                  >
-                    Cancel
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <span className="panel-note mono">no run</span>
-            )
+            spec ? <Badge tone="accent">{(spec as any).id ?? spec.project_id.slice(0, 8)}</Badge> : <Badge tone="muted">not generated</Badge>
           }
         >
-          {!activeRun ? (
-            <Empty title="Execution is idle">
-              {mode === 'db'
-                ? 'Press Run build after generating a spec. The worker advances the DAG and streams events.'
-                : 'Connect Postgres to unlock the run engine. Preview mode only generates the spec.'}
+          {!spec ? (
+            <Empty title="No plan yet" >
+              Write your idea on the left and click <strong>Generate plan</strong>.
             </Empty>
           ) : (
-            <>
-              <KeyValue
-                columns={2}
-                items={[
-                  {
-                    key: 'status',
-                    value: <Badge tone={toneForStatus(activeRun.status)}>{activeRun.status}</Badge>,
-                  },
-                  { key: 'mode', value: <span className="mono">{activeRun.mode}</span> },
-                  { key: 'nodes', value: `${activeRun.passed_count}/${activeRun.node_count} passed` },
-                  { key: 'readiness', value: `${activeRun.readiness}/100` },
-                  {
-                    key: 'proof',
-                    value:
-                      activeRun.proof_score === null ? 'pending' : `${activeRun.proof_score}/100`,
-                  },
-                  { key: 'elapsed', value: formatMs(activeRun.ms) },
-                  { key: 'tokens', value: activeRun.tokens.toLocaleString() },
-                  { key: 'cost', value: formatCost(activeRun.cost_usd) },
-                  { key: 'started', value: formatTime(activeRun.started_at) },
-                  { key: 'run id', value: <code>{activeRun.id.slice(0, 8)}</code> },
-                ]}
-              />
-
-              <div className="node-list">
-                {nodes.map((node, index) => (
-                  <div className={`node-row status-${node.status}`} key={node.id}>
-                    <span className="node-seq">{String(index + 1).padStart(2, '0')}</span>
-                    <StatusDot tone={toneForStatus(node.status)} pulse={node.status === 'running'} />
-                    <div className="node-main">
-                      <div className="node-top">
-                        <strong>{node.label}</strong>
-                        <span className="mono dim">{node.kind}</span>
-                        {node.approval_required && <Badge tone="warn">approval</Badge>}
-                        {node.findings_count > 0 && (
-                          <Badge tone="bad">{node.findings_count} findings</Badge>
-                        )}
-                      </div>
-                      <p>{node.detail ?? node.output ?? '—'}</p>
-                    </div>
-                    <span className="node-ms mono">{formatMs(node.ms)}</span>
-                  </div>
-                ))}
-                {nodes.length === 0 && <p className="dim">Waiting for the worker to materialize nodes.</p>}
+            <div className="side-stack">
+              <div className="banner">
+                <p><strong>Plan is ready.</strong> This is a simple build plan made from your idea.</p>
+                <p className="dim">{summary || 'Open details to see the full plan.'}</p>
               </div>
-            </>
+
+              <div className="spec-facts">
+                <div><span>Project</span><strong>{activeProject?.name ?? 'Project'}</strong></div>
+                <div><span>App type</span><strong>{activeProject?.template ?? template}</strong></div>
+                <div><span>Readiness</span><strong>{(spec as any).readiness ?? 0}%</strong></div>
+                <div><span>Version</span><strong className="mono">v{(spec as any).version ?? 1}</strong></div>
+              </div>
+
+              {latestChecks && (
+                <div className="metric">
+                  <div className="metric-top">
+                    <span>Plan quality check</span>
+                    <strong>{latestChecks.score} / {latestChecks.max_score}</strong>
+                  </div>
+                  <Meter
+                    value={Number((latestChecks as any).score ?? (latestChecks as any).readiness ?? (spec as any).readiness ?? 0)}
+                    max={100}
+                    tone={(Number((latestChecks as any).score ?? (latestChecks as any).readiness ?? (spec as any).readiness ?? 0) >= 50) ? 'good' : 'warn'}
+                  />
+                  <p>{((latestChecks as any).pass ?? (Number((latestChecks as any).readiness ?? (spec as any).readiness ?? 0) >= 50)) ? 'The plan covers the basics.' : 'The plan was generated, but some checks need review.'}</p>
+                </div>
+              )}
+
+              <div className="actions">
+                <Button variant="primary" onClick={() => void onStartBuild()} disabled={!canRun} loading={busy === 'run'}>
+                  Run build
+                </Button>
+                <Button
+                  variant="subtle"
+                  onClick={() => setSpecTab((v) => (v === 'details' ? 'summary' : 'details'))}
+                >
+                  {specTab === 'details' ? 'Hide details' : 'Show full plan'}
+                </Button>
+              </div>
+            </div>
           )}
         </Panel>
       </div>
 
-      <Panel
-        index="04"
-        title="Proof"
-        actions={
-          <div className="actions tight">
-            <Button size="sm" onClick={() => void refreshRun()} disabled={!activeRun}>
-              Recompute
-            </Button>
-            <Button size="sm" variant="subtle" onClick={() => onNavigate('audit')} disabled={!activeRun}>
-              Open audit
-            </Button>
+      {spec && specTab === 'details' && (
+        <Panel title="Full plan details" actions={<Badge tone="neutral">for review</Badge>}>
+          <div className="doc">
+            <pre>{[(spec as any).requirements_md, (spec as any).design_md, (spec as any).tasks_md].filter(Boolean).join('\n\n---\n\n')}</pre>
           </div>
-        }
-      >
-        {!proof ? (
-          <Empty title="No proof report yet">
-            Proof is computed from run evidence, not from a claim. Finish a run, then reopen this panel.
-          </Empty>
-        ) : (
-          <div className="proof-grid">
-            <div className="proof-score">
-              <p className="kicker">Score</p>
-              <p className="big-number">
-                {proof.score}
-                <small>/100</small>
-              </p>
-              {proof.signature ? (
-                <p className="mono dim">sig {proof.signature.slice(0, 18)}…</p>
-              ) : (
-                <p className="mono dim">unsigned (demo key)</p>
-              )}
-              {proof.simulated && <Badge tone="warn">simulated evidence</Badge>}
-            </div>
-            <ul className="proof-checks">
-              {proof.checks.map((check) => (
-                <li key={check.id}>
-                  <Badge tone={toneForStatus(check.status)}>{check.status}</Badge>
-                  <div>
-                    <strong>{check.label}</strong>
-                    <small>{check.evidence && Object.keys(check.evidence).length ? JSON.stringify(check.evidence) : 'no evidence'}</small>
-                  </div>
-                  <span className="mono">
-                    {check.earned}/{check.weight}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </Panel>
+        </Panel>
+      )}
 
       <Panel
-        index="05"
-        title="Event log"
-        flush
-        actions={<span className="panel-note mono">{logs.length} lines</span>}
+        title="3. Build and report"
+        actions={
+          activeRun ? <Badge tone={toneForStatus(activeRun.status)}>{humanRunStatus(activeRun.status)}</Badge> : <Badge tone="muted">not started</Badge>
+        }
       >
-        <div className="log">
-          {logs.length === 0 ? (
-            <p className="log-empty">No events. Start a build to stream the worker log.</p>
-          ) : (
-            logs.map((line) => (
-              <div className="log-line" key={`${line.seq}-${line.ts}`}>
-                <span className="log-seq">{String(line.seq).padStart(4, '0')}</span>
-                <span className="log-time">{formatTime(line.ts)}</span>
-                <span className={`log-type type-${line.type}`}>{line.type}</span>
-                <span className="log-msg">{line.message || JSON.stringify(line.payload)}</span>
+        {!spec ? (
+          <Empty title="Build comes after the plan">
+            Generate a plan first. Then you can run the build and see the report here.
+          </Empty>
+        ) : (
+          <div className="side-stack">
+            <div className="run-strip">
+              <div className="run-strip-main">
+                <StatusDot tone={activeRun ? toneForStatus(activeRun.status) : 'muted'} pulse={activeRun?.status === 'running'} />
+                <div>
+                  <div className="run-strip-title">{humanRunStatus(activeRun?.status)}</div>
+                  <div className="run-strip-id">
+                    {activeRun ? `Build ID: ${activeRun.id.slice(0, 12)}...` : 'Ready when you are.'}
+                  </div>
+                </div>
               </div>
-            ))
-          )}
-        </div>
+              <div className="run-strip-actions actions">
+                {!activeRun && (
+                  <Button variant="primary" onClick={() => void onStartBuild()} disabled={!canRun} loading={busy === 'run'}>
+                    Run build
+                  </Button>
+                )}
+                {activeRun?.status === 'running' && (
+                  <Button variant="subtle" onClick={() => void runAction('cancel')} loading={busy === 'action:cancel'}>
+                    Cancel
+                  </Button>
+                )}
+                {activeRun && (activeRun.status === 'failed' || activeRun.status === 'blocked' || activeRun.status === 'cancelled') && (
+                  <Button variant="primary" onClick={() => void runAction('retry')} loading={busy === 'action:retry'}>
+                    Run again
+                  </Button>
+                )}
+                {activeRun && (
+                  <Button variant="subtle" onClick={() => void refreshRun()} loading={!!busy && busy === `run:${activeRun.id}`}>
+                    Refresh
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="run-stats">
+              <div className="stat">
+                <span className="stat-label">Status</span>
+                <span className="stat-value small">{humanRunStatus(activeRun?.status)}</span>
+                <span className="stat-note">{activeRun ? `Started ${formatTime(activeRun.started_at)}` : 'Waiting to start'}</span>
+              </div>
+              <div className="stat">
+                <span className="stat-label">Report score</span>
+                <span className="stat-value">{proof ? `${proof.score}` : '?'}<span className="stat-of">/100</span></span>
+                <span className="stat-note">{proof ? ((proof.score ?? 0) >= 70 ? 'Looks good' : 'Needs review') : 'Appears after build'}</span>
+              </div>
+              <div className="stat">
+                <span className="stat-label">Checks passed</span>
+                <span className="stat-value">{totalChecks ? `${passedChecks}/${totalChecks}` : '?'}</span>
+                <span className="stat-note">{totalChecks ? 'Basic build checks' : 'No checks yet'}</span>
+              </div>
+              <div className="stat">
+                <span className="stat-label">Time</span>
+                <span className="stat-value small">{activeRun ? formatMs(activeRun.ms) : '?'}</span>
+                <span className="stat-note">{activeRun ? `Cost ${formatCost(activeRun.cost_usd)}` : 'Demo build'}</span>
+              </div>
+            </div>
+
+            <div className="report-grid">
+              <div className="report-card">
+                <div className="side-head">
+                  <h3>What happened</h3>
+                  <Badge tone={activeRun ? toneForStatus(activeRun.status) : 'muted'}>{activeRun?.status ?? 'idle'}</Badge>
+                </div>
+                {!nodes.length ? (
+                  <p className="dim">The build steps will appear here after you run the build.</p>
+                ) : (
+                  <div className="steps">
+                    {nodes.map((node) => (
+                      <div className="step-row" key={node.id}>
+                        <StatusDot tone={toneForStatus(node.status)} pulse={node.status === 'running'} />
+                        <div className="step-row-main">
+                          <div className="step-row-top">
+                            <strong>{node.label || node.key}</strong>
+                            <span className={`step-status ${node.status}`}>{node.status}</span>
+                          </div>
+                          <p>{node.detail || (node.status === 'queued' ? 'Waiting...' : node.status === 'running' ? 'Working...' : 'Done.')}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="report-card">
+                <div className="side-head">
+                  <h3>Build report</h3>
+                  {proof ? <Badge tone={(proof.score ?? 0) >= 70 ? 'good' : 'warn'}>{proof.score}/100</Badge> : <Badge tone="muted">pending</Badge>}
+                </div>
+                {!proof ? (
+                  <p className="dim">The report appears when the build finishes. It shows what passed and what needs attention.</p>
+                ) : (
+                  <div className="side-stack">
+                    <div className="metric" style={{ paddingTop: 0 }}>
+                      <div className="metric-top">
+                        <span>Overall score</span>
+                        <strong>{proof.score} / {100}</strong>
+                      </div>
+                      <Meter value={proof.score} max={100} tone={(proof.score ?? 0) >= 70 ? 'good' : 'warn'} />
+                    </div>
+                    <div className="check-list compact">
+                      {(proof.checks ?? []).slice(0, 6).map((check: any) => (
+                        <div className="check" key={check.id ?? check.name ?? check.label}>
+                          <div className="check-main">
+                            <StatusDot tone={(check.passed === true || check.status === 'pass' || (Number(check.earned ?? 0) >= Number(check.weight ?? 1))) ? 'good' : 'bad'} />
+                            <div>
+                              <div className="check-name">{checklistLabel(check.name ?? check.label ?? 'Check')}</div>
+                              {(check.detail || check.evidence?.detail) && <div className="check-detail">{String(check.detail ?? check.evidence?.detail ?? '')}</div>}
+                            </div>
+                          </div>
+                          <div className="check-points">{check.score ?? check.earned ?? 0}/{check.max_score ?? check.weight ?? 0}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {activeRun && (
+              <div className="details-block">
+                <div className="details-head">
+                  <div>
+                    <h3>Technical details</h3>
+                    <p>Optional. Useful for debugging, not needed for normal use.</p>
+                  </div>
+                  <Button size="sm" variant="subtle" onClick={() => setShowLogs((v) => !v)}>
+                    {showLogs ? 'Hide logs' : 'Show logs'}
+                  </Button>
+                </div>
+                {showLogs && (
+                  <div className="log" aria-label="Build logs">
+                    {logs.length === 0 ? (
+                      <div className="log-empty">No logs yet.</div>
+                    ) : (
+                      logs.slice(-120).map((line) => (
+                        <div className="log-line" key={`${line.seq}-${line.ts}`}>
+                          <span className="log-seq">{String(line.seq).padStart(3, '0')}</span>
+                          <span className="log-time">{formatTime(line.ts)}</span>
+                          <span className="log-type">{line.type}</span>
+                          <span className="log-msg">{line.message ?? ''}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <p className="meta-line">
+              This demo build checks the generated app structure and health. It is a safe preview, not a production deployment.
+            </p>
+          </div>
+        )}
       </Panel>
     </div>
   );

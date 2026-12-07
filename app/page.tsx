@@ -1,11 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import AuditView from '../components/AuditView';
+import AdvancedView from '../components/AdvancedView';
 import BuildView from '../components/BuildView';
-import IntegrationsView from '../components/IntegrationsView';
 import ProjectsView from '../components/ProjectsView';
-import SecurityView from '../components/SecurityView';
 import Shell from '../components/Shell';
 import { WorkspaceProvider } from '../lib/workspace';
 import type { ViewKey } from '../lib/types';
@@ -17,9 +15,7 @@ function Console() {
     <Shell view={view} onNavigate={setView}>
       {view === 'build' && <BuildView onNavigate={setView} />}
       {view === 'projects' && <ProjectsView onNavigate={setView} />}
-      {view === 'integrations' && <IntegrationsView />}
-      {view === 'security' && <SecurityView />}
-      {view === 'audit' && <AuditView />}
+      {view === 'advanced' && <AdvancedView />}
     </Shell>
   );
 }

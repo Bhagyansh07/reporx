@@ -6,7 +6,6 @@ import {
   Badge,
   Button,
   Empty,
-  KeyValue,
   Panel,
   StatusDot,
   ViewHead,
@@ -16,7 +15,7 @@ import {
   toneForStatus,
 } from './ui';
 
-export default function AuditView() {
+export default function AuditView({ embedded = false }: { embedded?: boolean }) {
   const {
     activeRun,
     proof,
@@ -50,277 +49,180 @@ export default function AuditView() {
   const headHash = auditVerify?.head_hash ?? audit?.head_hash ?? '';
   const eventCount = auditVerify?.event_count ?? audit?.event_count ?? 0;
 
+  const proofPass = ((proof?.checks ?? []) as any[]).filter((check: any) => Boolean(check.passed) || check.status === 'pass' || ((check.earned ?? 0) >= (check.weight ?? 0))).length;
+  const proofTotal = (proof?.checks ?? []).length;
+
   return (
-    <div className="view">
-      <ViewHead
-        code="05 / AUDIT"
-        title="Evidence and replay"
-        description="Every node writes into a hash-chained audit log. Proof is computed from that evidence, and the bundle can be verified offline."
-        aside={
-          <div className="head-badges">
-            {activeRun ? (
-              <Badge tone={toneForStatus(activeRun.status)}>run {activeRun.id.slice(0, 8)}</Badge>
-            ) : (
-              <Badge tone="muted">no run selected</Badge>
-            )}
-            {activeRun && (
-              <Badge tone={chainOk ? 'good' : 'bad'}>{chainOk ? 'chain valid' : 'chain unverified'}</Badge>
-            )}
-            {proof && <Badge tone={proof.score >= 70 ? 'good' : 'warn'}>proof {proof.score}</Badge>}
+    <div className={embedded ? 'view embedded' : 'view'}>
+      {!embedded && (
+        <ViewHead
+          code="Advanced"
+          title="Activity record"
+          description="A detailed record of what happened during the build. Useful for proof and debugging."
+          aside={
+            <>
+              <Button size="sm" variant="subtle" onClick={() => void loadAudit()} loading={busy === 'audit'} disabled={!activeRun}>
+                Refresh
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => void verifyAudit()} loading={busy === 'audit-verify'} disabled={!activeRun}>
+                Check record
+              </Button>
+            </>
+          }
+        />
+      )}
+
+      {embedded && (
+        <div className="section-inline-head">
+          <div>
+            <h2>Activity record</h2>
+            <p>A detailed record of build actions. Useful for proof and debugging.</p>
           </div>
-        }
-      />
+          <div className="actions">
+            <Button size="sm" variant="subtle" onClick={() => void loadAudit()} loading={busy === 'audit'} disabled={!activeRun}>
+              Refresh
+            </Button>
+            <Button size="sm" variant="subtle" onClick={() => void verifyAudit()} loading={busy === 'audit-verify'} disabled={!activeRun}>
+              Check record
+            </Button>
+          </div>
+        </div>
+      )}
 
       {!activeRun ? (
-        <Panel index="01" title="No run">
-          <Empty title="Select a run to inspect">
-            Open a run from Projects. The audit chain, proof checks and bundle all hang off that run.
-          </Empty>
+        <Panel title="Activity record">
+          <Empty title="No build selected">Run a build first. Its activity record will appear here.</Empty>
         </Panel>
       ) : (
         <>
-          <div className="split">
+          <div className="grid-two">
             <Panel
-              index="01"
-              title="Audit chain"
-              actions={
-                <div className="row-actions">
-                  <Button size="sm" variant="subtle" onClick={() => void loadAudit()} loading={busy === 'audit'}>
-                    Reload
-                  </Button>
-                  <Button size="sm" variant="primary" onClick={() => void verifyAudit()} loading={busy === 'audit-verify'}>
-                    Verify
-                  </Button>
-                </div>
-              }
+              title="Report summary"
+              actions={<Badge tone={proof ? ((proof.score ?? 0) >= 70 ? 'good' : 'warn') : 'muted'}>{proof ? `${proof.score}/${100}` : 'no report'}</Badge>}
             >
-              <div className={`chain-banner ${chainOk ? 'ok' : 'bad'}`}>
-                <StatusDot tone={chainOk ? 'good' : 'bad'} />
-                <strong>{chainOk ? 'Hash chain intact' : 'Chain is broken'}</strong>
-                <span className="mono dim">{eventCount} events</span>
-              </div>
-
-              <KeyValue
-                columns={2}
-                items={[
-                  { key: 'head hash', value: <code className="ellipsis">{headHash || '—'}</code> },
-                  {
-                    key: 'broken at',
-                    value: auditVerify?.broken_at === null || auditVerify?.broken_at === undefined
-                      ? '—'
-                      : `seq ${auditVerify.broken_at}`,
-                  },
-                  { key: 'run', value: <code>{activeRun.id.slice(0, 12)}</code> },
-                  {
-                    key: 'status',
-                    value: <Badge tone={toneForStatus(activeRun.status)}>{activeRun.status}</Badge>,
-                  },
-                ]}
-              />
-
-              <div className="tamper-row">
-                <Button
-                  variant="danger"
-                  size="sm"
-                  loading={busy === 'audit-tamper'}
-                  onClick={() => void tamperAudit(false)}
-                >
-                  Tamper one row
-                </Button>
-                <Button
-                  size="sm"
-                  loading={busy === 'audit-restore'}
-                  onClick={() => void tamperAudit(true)}
-                >
-                  Restore row
-                </Button>
-                <p className="field-hint">
-                  Tamper edits a stored payload without updating its hash. Verify must reject it; restore
-                  puts the original value back.
-                </p>
-              </div>
-
-              {auditVerify && (
-                <div className={`result-block ${auditVerify.chain_ok ? 'ok' : 'bad'}`}>
-                  <div className="result-head">
-                    <StatusDot tone={auditVerify.chain_ok ? 'good' : 'bad'} />
-                    <strong>
-                      {auditVerify.chain_ok
-                        ? `Verified ${auditVerify.event_count} events`
-                        : `Broken at seq ${auditVerify.broken_at ?? '?'}`}
-                    </strong>
+              {!proof ? (
+                <Empty title="No report yet">The report appears after a build finishes.</Empty>
+              ) : (
+                <div className="side-stack">
+                  <div className="big-number small">
+                    <span className="num">{proof.score}</span>
+                    <span className="of">/ {100}</span>
+                  </div>
+                  <p className="meta-line">{proofPass}/{proofTotal} checks passed</p>
+                  <div className="check-list">
+                    {((proof?.checks ?? []) as any[]).map((check: any) => (
+                        <div className="check" key={String(check.id ?? check.label ?? check.name ?? check.seq ?? Math.random())}>
+                          <div className="check-main">
+                            <StatusDot tone={(check.passed === true || check.status === 'pass' || ((check.earned ?? 0) >= (check.weight ?? 0))) ? 'good' : 'bad'} />
+                            <div>
+                              <div className="check-name">{String(check.label ?? check.name ?? 'Check')}</div>
+                              {(check.detail || check.message) && <div className="check-detail">{String(check.detail ?? check.message ?? '')}</div>}
+                            </div>
+                          </div>
+                          <div className="check-points">{Number(check.score ?? check.earned ?? 0)}/{Number(check.max_score ?? check.weight ?? 0)}</div>
+                        </div>
+                      ))}
                   </div>
                 </div>
               )}
             </Panel>
 
             <Panel
-              index="02"
-              title="Proof"
-              actions={
-                proof ? <span className="panel-note mono">{proof.simulated ? 'simulated' : 'signed'}</span> : null
-              }
+              title="Record status"
+              actions={<Badge tone={chainOk ? 'good' : 'warn'}>{chainOk ? 'looks OK' : 'not checked'}</Badge>}
             >
-              {!proof ? (
-                <Empty title="No proof report">
-                  Proof is computed once the run reaches a terminal state. Recompute from the build console.
-                </Empty>
-              ) : (
-                <>
-                  <div className="proof-score compact">
-                    <p className="kicker">Score</p>
-                    <p className="big-number">
-                      {proof.score}
-                      <small>/100</small>
-                    </p>
-                    <p className="mono tiny dim">
-                      {proof.signature ? `sig ${proof.signature.slice(0, 24)}...` : 'unsigned demo report'}
-                    </p>
-                    <p className="mono tiny dim">key {proof.key_id ?? 'ephemeral'}</p>
-                    <p className="mono tiny dim">generated {formatTime(proof.generated_at)}</p>
-                  </div>
-                  <ul className="proof-checks">
-                    {proof.checks.map((check) => (
-                      <li key={check.id}>
-                        <Badge tone={toneForStatus(check.status)}>{check.status}</Badge>
-                        <div>
-                          <strong>{check.label}</strong>
-                          <small>
-                            {Object.keys(check.evidence ?? {}).length
-                              ? JSON.stringify(check.evidence)
-                              : 'no evidence'}
-                          </small>
-                        </div>
-                        <span className="mono">
-                          {check.earned}/{check.weight}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
+              <p className="panel-note">This is a tamper-check record. Normal users can ignore it.</p>
+              <div className="spec-facts">
+                <div><span>Build</span><strong className="mono">{activeRun.id.slice(0, 12)}...</strong></div>
+                <div><span>Status</span><strong>{activeRun.status}</strong></div>
+                <div><span>Events recorded</span><strong>{eventCount}</strong></div>
+                <div><span>Cost</span><strong>{formatCost(activeRun.cost_usd)}</strong></div>
+              </div>
+              <div className="hash-box">
+                <span className="field-label">Record fingerprint</span>
+                <div className="hash">{headHash || 'No record yet'}</div>
+              </div>
+              <div className="actions wrap" style={{ marginTop: 14 }}>
+                <Button size="sm" variant="subtle" onClick={() => void tamperAudit(false)} loading={busy === 'audit-tamper'} disabled={!activeRun || eventCount === 0}>
+                  Test tamper detection
+                </Button>
+              </div>
+              {auditVerify && (
+                <div className="banner" style={{ marginTop: 12 }}>
+                  <p><Badge tone={auditVerify.chain_ok ? 'good' : 'bad'}>{auditVerify.chain_ok ? 'Record OK' : 'Record problem'}</Badge> checked {auditVerify.event_count} events.</p>
+                  <p className="dim">First bad event: {(auditVerify as any).first_bad_seq ?? (auditVerify as any).broken_at ?? 'none'}</p>
+                </div>
               )}
             </Panel>
           </div>
 
           <Panel
-            index="03"
-            title="Bundle"
+            title="Download report bundle"
             actions={
-              <div className="row-actions">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  loading={busy === 'bundle'}
-                  disabled={activeRun.status === 'running' || activeRun.status === 'queued'}
-                  onClick={() => void downloadBundle()}
-                >
-                  Download zip
+              <div className="actions">
+                <Button size="sm" variant="subtle" onClick={() => void downloadBundle()} loading={busy === 'bundle'} disabled={!activeRun}>
+                  Download
                 </Button>
-                <Button size="sm" variant="subtle" onClick={() => fileInput.current?.click()}>
-                  Verify upload
+                <Button size="sm" variant="subtle" onClick={() => fileInput.current?.click()} loading={busy === 'bundle-verify'} disabled={!activeRun}>
+                  Check a file
                 </Button>
                 <input
                   ref={fileInput}
+                  className="hidden-file"
                   type="file"
                   accept=".zip,application/zip"
-                  className="hidden-file"
                   onChange={(event) => {
                     const file = event.target.files?.[0];
+                    event.target.value = '';
                     if (!file) return;
                     setUploadError(null);
-                    void verifyBundle(file);
-                    event.target.value = '';
+                    void verifyBundle(file).catch((err) => {
+                      setUploadError(err instanceof Error ? err.message : 'Could not check that file.');
+                    });
                   }}
                 />
               </div>
             }
           >
-            <p className="dim">
-              The zip contains the run evidence, proof and hashes. Verification re-checks the signature,
-              chain and file digests without trusting this server.
-            </p>
+            <p className="panel-note">Downloads a ZIP with the report and record. You can also check a ZIP file.</p>
             {uploadError && <p className="inline-error">{uploadError}</p>}
             {bundleVerify && (
-              <div className={`result-block ${bundleVerify.valid ? 'ok' : 'bad'}`}>
-                <div className="result-head">
-                  <StatusDot tone={bundleVerify.valid ? 'good' : 'bad'} />
-                  <strong>{bundleVerify.valid ? 'Bundle valid' : 'Bundle rejected'}</strong>
-                  {bundleVerify.reason && <span className="dim">{bundleVerify.reason}</span>}
-                </div>
-                <KeyValue
-                  columns={3}
-                  items={[
-                    { key: 'score', value: bundleVerify.score ?? '—' },
-                    {
-                      key: 'signature',
-                      value: bundleVerify.signature_ok ? 'valid' : 'invalid',
-                      tone: bundleVerify.signature_ok ? 'good' : 'bad',
-                    },
-                    {
-                      key: 'chain',
-                      value: bundleVerify.chain_ok ? 'valid' : 'broken',
-                      tone: bundleVerify.chain_ok ? 'good' : 'bad',
-                    },
-                    {
-                      key: 'files',
-                      value: bundleVerify.files_ok ? 'match' : 'mismatch',
-                      tone: bundleVerify.files_ok ? 'good' : 'bad',
-                    },
-                    { key: 'nodes', value: bundleVerify.node_count },
-                    { key: 'checks', value: bundleVerify.checks },
-                  ]}
-                />
+              <div className="banner" style={{ marginBottom: 12 }}>
+                <p>
+                  <Badge tone={bundleVerify.valid ? 'good' : 'bad'}>{bundleVerify.valid ? 'File is valid' : 'File has a problem'}</Badge>
+                  {bundleVerify.chain_ok === null ? '' : <span> record {bundleVerify.chain_ok ? 'OK' : 'not OK'}</span>}
+                </p>
+                {(bundleVerify as any).errors?.length > 0 && <p className="tone-bad">{(bundleVerify as any).errors[0]}</p>}
               </div>
             )}
-            <p className="meta-line">
-              run cost {formatCost(activeRun.cost_usd)} · {activeRun.tokens.toLocaleString()} tokens · finished{' '}
-              {formatDate(activeRun.finished_at)}
-            </p>
           </Panel>
 
-          <Panel
-            index="04"
-            title="Audit events"
-            flush
-            actions={<span className="panel-note mono">{audit?.events.length ?? 0} rows</span>}
-          >
+          <Panel title="Activity timeline" actions={<Badge tone="neutral">{audit?.events.length ?? 0} events</Badge>}>
             {!audit || audit.events.length === 0 ? (
-              <div className="panel-inner">
-                <Empty title="No audit rows">
-                  Reload the chain. A run writes rows as nodes move, so early runs may only have a few.
-                </Empty>
-              </div>
+              <Empty title="No activity yet">The build activity will appear here.</Empty>
             ) : (
               <div className="table-wrap">
-                <table className="table compact">
+                <table className="table">
                   <thead>
                     <tr>
-                      <th>Seq</th>
-                      <th>Type</th>
-                      <th>Node</th>
-                      <th>Hash</th>
-                      <th>Prev</th>
+                      <th>#</th>
                       <th>Time</th>
-                      <th>Payload</th>
+                      <th>What happened</th>
+                      <th>Result</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {audit.events.map((event) => (
-                      <tr key={event.seq}>
-                        <td className="mono">{String(event.seq).padStart(4, '0')}</td>
+                    {audit.events.slice(0, 200).map((event: any) => (
+                      <tr key={event.id ?? event.seq ?? `${event.seq}-${event.ts}`}>
+                        <td className="mono dim">{event.seq}</td>
+                        <td className="mono dim">{formatTime(event.created_at ?? event.ts)}</td>
                         <td>
-                          <Badge tone={toneForStatus(event.type)}>{event.type}</Badge>
+                          <div className="cell-title">
+                            <span className="name">{event.action ?? event.type ?? 'event'}</span>
+                            <span className="cell-sub">{event.actor_type ?? 'system'}{(event.entity_type || event.node_key) ? ` / ${event.entity_type ?? event.node_key}` : ''}</span>
+                          </div>
                         </td>
-                        <td className="mono dim">{event.node_key ?? '—'}</td>
-                        <td className="mono hash">{event.hash.slice(0, 12)}</td>
-                        <td className="mono hash dim">{event.prev_hash.slice(0, 12)}</td>
-                        <td className="mono dim">{formatTime(event.ts)}</td>
-                        <td>
-                          <details>
-                            <summary className="mini">inspect</summary>
-                            <pre className="doc small">{JSON.stringify(event.payload, null, 2)}</pre>
-                          </details>
-                        </td>
+                        <td><Badge tone={toneForStatus(event.status ?? 'ok')}>{event.status ?? 'ok'}</Badge></td>
                       </tr>
                     ))}
                   </tbody>

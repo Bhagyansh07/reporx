@@ -9,18 +9,23 @@ import {
   Button,
   Empty,
   Field,
-  KeyValue,
-  Meter,
   Panel,
+  StatusDot,
   ViewHead,
   formatBytes,
   formatDate,
-  formatMs,
   formatTime,
   toneForStatus,
 } from './ui';
 
-const TEMPLATES = ['web-app', 'clinic', 'saas', 'ecommerce', 'internal', 'hackathon'];
+const TEMPLATES = [
+  { value: 'web-app', label: 'Web app' },
+  { value: 'saas', label: 'SaaS' },
+  { value: 'internal', label: 'Internal tool' },
+  { value: 'ecommerce', label: 'E-commerce' },
+  { value: 'clinic', label: 'Clinic / booking' },
+  { value: 'hackathon', label: 'Hackathon demo' },
+];
 
 export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKey) => void }) {
   const {
@@ -46,385 +51,366 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
   const [importBusy, setImportBusy] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const selectedFile = useRef<File | null>(null);
+  const [fileName, setFileName] = useState<string>('');
 
   useEffect(() => {
-    if (!token || !activeProjectId || mode !== 'db') {
+    if (mode === 'loading' || !activeProjectId || !token) {
       setImports([]);
       return;
     }
     let cancelled = false;
-    api
+    void api
       .imports(token, activeProjectId)
-      .then((items) => {
-        if (!cancelled) setImports(items);
+      .then((data: ImportRecord[]) => {
+        if (!cancelled) setImports(data);
       })
-      .catch(() => {
-        if (!cancelled) setImports([]);
+      .catch((err: unknown) => {
+        if (!cancelled) setImportError(errorMessage(err));
       });
     return () => {
       cancelled = true;
     };
   }, [activeProjectId, mode, token]);
 
-  const refreshImports = async () => {
-    if (!token || !activeProjectId) return;
-    try {
-      setImports(await api.imports(token, activeProjectId));
-    } catch (error) {
-      setImportError(errorMessage(error));
-    }
-  };
+  async function onCreate(event: React.FormEvent) {
+    event.preventDefault();
+    if (name.trim().length < 2) return;
+    await createProject(name, template);
+    setName('');
+  }
 
-  const submitGithub = async () => {
-    if (!token || !activeProjectId || githubUrl.trim().length < 10) return;
-    setImportBusy('github');
+  async function refreshImports() {
+    if (!activeProjectId || !token) return;
+    const data = await api.imports(token, activeProjectId);
+    setImports(data);
+  }
+
+  async function onGithubImport() {
+    if (!activeProjectId || !token || githubUrl.trim().length < 8) return;
     setImportError(null);
+    setImportBusy('github');
     try {
       await api.githubImport(token, activeProjectId, githubUrl.trim(), githubRef.trim() || undefined);
       setGithubUrl('');
       setGithubRef('');
       await refreshImports();
-    } catch (error) {
-      setImportError(errorMessage(error));
+    } catch (err) {
+      setImportError(errorMessage(err));
     } finally {
       setImportBusy(null);
     }
-  };
+  }
 
-  const submitZip = async (file: File | null) => {
-    if (!token || !activeProjectId || !file) return;
-    setImportBusy('zip');
+  async function onZipImport() {
+    const file = selectedFile.current;
+    if (!activeProjectId || !token || !file) return;
     setImportError(null);
+    setImportBusy('zip');
     try {
       await api.uploadImport(token, activeProjectId, file);
+      selectedFile.current = null;
+      setFileName('');
+      if (fileInput.current) fileInput.current.value = '';
       await refreshImports();
-    } catch (error) {
-      setImportError(errorMessage(error));
+    } catch (err) {
+      setImportError(errorMessage(err));
     } finally {
       setImportBusy(null);
-      if (fileInput.current) fileInput.current.value = '';
     }
-  };
-
-  const openRun = async (runId: string) => {
-    await selectRun(runId);
-    onNavigate('build');
-  };
+  }
 
   return (
     <div className="view">
       <ViewHead
-        code="02 / PROJECTS"
-        title="Workspaces"
-        description="Projects hold the spec, imported source, run history and the evidence chain. One tenant per demo browser."
-        aside={
-          <div className="head-badges">
-            <Badge tone={mode === 'db' ? 'good' : 'warn'}>
-              {mode === 'db' ? `${projects.length} project(s)` : 'preview'}
-            </Badge>
-          </div>
-        }
+        code="Projects"
+        title="Your projects"
+        description="A project keeps your idea, plan, build reports, and imports in one place."
+        aside={activeProject ? <Badge tone="accent">Current: {activeProject.name}</Badge> : <Badge tone="warn">No project selected</Badge>}
       />
 
-      {mode !== 'db' && (
-        <div className="banner">
-          Projects need Postgres. The preview analyzer and security policy still work without it.
-        </div>
-      )}
-
-      <div className="projects-split">
-        <Panel index="01" title="Projects" actions={<span className="panel-note mono">tenant scoped</span>}>
-          <form
-            className="create-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!name.trim()) return;
-              void createProject(name.trim(), template).then((project) => {
-                if (project) setName('');
-              });
-            }}
-          >
-            <Field label="New project" htmlFor="project-name">
-              <input
-                id="project-name"
-                className="input"
-                value={name}
-                placeholder="Inventory control"
-                maxLength={120}
-                disabled={mode !== 'db'}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </Field>
-            <Field label="Template" htmlFor="project-template">
-              <select
-                id="project-template"
-                className="input select"
-                value={template}
-                disabled={mode !== 'db'}
-                onChange={(event) => setTemplate(event.target.value)}
-              >
-                {TEMPLATES.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={mode !== 'db' || name.trim().length === 0}
-              loading={busy === 'project'}
-            >
-              Create
+      <Panel title="Create a new project">
+        <form className="create-form" onSubmit={onCreate}>
+          <Field label="Project name" htmlFor="project-name">
+            <input
+              id="project-name"
+              className="input"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="e.g. Clinic booking app"
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="App type" htmlFor="project-template">
+            <select id="project-template" className="input" value={template} onChange={(event) => setTemplate(event.target.value)}>
+              {TEMPLATES.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="create-action">
+            <Button type="submit" variant="primary" loading={busy === 'project:create'} disabled={name.trim().length < 2}>
+              Create project
             </Button>
-          </form>
+          </div>
+        </form>
+        <p className="meta-line" style={{ marginTop: 10 }}>
+          Tip: keep one project per app idea. You can make as many as you want.
+        </p>
+      </Panel>
 
-          <div className="table-wrap">
-            {projects.length === 0 ? (
-              <Empty title="No projects yet">
-                Create one here, or generate a spec in the build console to auto-create it.
-              </Empty>
-            ) : (
+      <div className="grid-two">
+        <Panel title="All projects" actions={<Badge tone="neutral">{projects.length}</Badge>}>
+          {projects.length === 0 ? (
+            <Empty title="No projects yet">Create your first project above, then go to Build.</Empty>
+          ) : (
+            <div className="table-wrap">
               <table className="table">
                 <thead>
                   <tr>
                     <th>Name</th>
-                    <th>Template</th>
-                    <th>Created</th>
-                    <th aria-label="Actions" />
+                    <th>Type</th>
+                    <th>Updated</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {projects.map((project) => (
-                    <tr
-                      key={project.id}
-                      className={project.id === activeProjectId ? 'selected' : undefined}
-                      onClick={() => void selectProject(project.id)}
-                    >
-                      <td>
-                        <strong>{project.name}</strong>
-                        <div className="mono dim">{project.id.slice(0, 8)}</div>
-                      </td>
-                      <td>
-                        <Badge tone="neutral">{project.template ?? 'none'}</Badge>
-                      </td>
-                      <td className="dim">{formatDate(project.created_at)}</td>
-                      <td className="cell-actions">
-                        <button
-                          type="button"
-                          className="mini-danger"
-                          aria-label={`Delete ${project.name}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            if (window.confirm(`Delete "${project.name}"?`)) {
-                              void removeProject(project.id);
-                            }
-                          }}
-                        >
-                          delete
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </Panel>
-
-        <div className="stack">
-          <Panel
-            index="02"
-            title="Selected project"
-            actions={
-              activeProject ? (
-                <span className="panel-note mono">{activeProject.id.slice(0, 12)}</span>
-              ) : null
-            }
-          >
-            {!activeProject ? (
-              <Empty title="Nothing selected">Pick a project from the list.</Empty>
-            ) : (
-              <>
-                <h3 className="project-title">{activeProject.name}</h3>
-                <KeyValue
-                  columns={2}
-                  items={[
-                    { key: 'template', value: activeProject.template ?? 'none' },
-                    { key: 'team size', value: activeProject.team_size ?? '—' },
-                    { key: 'deadline', value: formatDate(activeProject.deadline) },
-                    { key: 'created', value: formatDate(activeProject.created_at) },
-                    {
-                      key: 'spec',
-                      value: spec ? `v${spec.version}` : 'not generated',
-                      tone: spec ? 'good' : 'warn',
-                    },
-                    {
-                      key: 'readiness',
-                      value: spec ? `${spec.readiness}/100` : '—',
-                      tone: spec && spec.readiness >= 70 ? 'good' : 'warn',
-                    },
-                  ]}
-                />
-                {spec && <Meter value={spec.readiness} tone={spec.readiness >= 70 ? 'good' : 'warn'} />}
-                {spec?.open_questions.length ? (
-                  <div className="open-questions">
-                    <p className="kicker">Open questions</p>
-                    <ul>
-                      {spec.open_questions.map((question) => (
-                        <li key={question.id}>{question.question}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-              </>
-            )}
-          </Panel>
-
-          <Panel
-            index="03"
-            title="Run history"
-            actions={<span className="panel-note mono">{runs.length} run(s)</span>}
-          >
-            {runs.length === 0 ? (
-              <Empty title="No runs yet">
-                Start a build from the console; the run list appears here newest first.
-              </Empty>
-            ) : (
-              <div className="table-wrap">
-                <table className="table compact">
-                  <thead>
-                    <tr>
-                      <th>Run</th>
-                      <th>Status</th>
-                      <th>Proof</th>
-                      <th>Started</th>
-                      <th>Elapsed</th>
-                      <th aria-label="Open" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {runs.map((run) => (
-                      <tr key={run.id}>
-                        <td className="mono">{run.id.slice(0, 8)}</td>
+                  {projects.map((project) => {
+                    const active = project.id === activeProjectId;
+                    return (
+                      <tr
+                        key={project.id}
+                        className={active ? 'row-click selected' : 'row-click'}
+                        onClick={() => void selectProject(project.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            void selectProject(project.id);
+                          }
+                        }}
+                        tabIndex={0}
+                      >
                         <td>
-                          <Badge tone={toneForStatus(run.status)}>{run.status}</Badge>
+                          <div className="project-name">
+                            <span className="project-icon" aria-hidden="true">{project.name.slice(0, 1).toUpperCase()}</span>
+                            <div>
+                              <div className="name">{project.name}</div>
+                              <div className="cell-sub">{active ? 'Current project' : 'Click to open'}</div>
+                            </div>
+                          </div>
                         </td>
-                        <td>{run.proof_score === null ? '—' : `${run.proof_score}/100`}</td>
-                        <td className="dim">{formatTime(run.started_at)}</td>
-                        <td className="mono dim">{formatMs(run.ms)}</td>
-                        <td className="cell-actions">
-                          <button type="button" className="mini" onClick={() => void openRun(run.id)}>
-                            open
-                          </button>
+                        <td><span className="meta-line">{project.template}</span></td>
+                        <td className="mono dim">{formatDate(project.created_at)}</td>
+                        <td>
+                          <div className="cell-actions">
+                            <button
+                              type="button"
+                              className="table-action"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void selectProject(project.id).then(() => onNavigate('build'));
+                              }}
+                            >
+                              Open
+                            </button>
+                            <button
+                              type="button"
+                              className="table-action danger"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                if (window.confirm(`Delete "${project.name}"?`)) void removeProject(project.id);
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </div>
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Panel>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
 
-          <Panel
-            index="04"
-            title="Source imports"
-            actions={<span className="panel-note mono">read-only</span>}
-          >
-            {!activeProject ? (
-              <Empty title="Select a project first" />
-            ) : (
-              <>
-                <div className="import-grid">
-                  <Field
-                    label="GitHub repository"
-                    hint="Public repository URL. The import is read-only and never executes repository text."
-                  >
-                    <input
-                      className="input"
-                      value={githubUrl}
-                      placeholder="https://github.com/owner/repo"
-                      onChange={(event) => setGithubUrl(event.target.value)}
-                    />
-                  </Field>
-                  <Field label="Ref" hint="Branch, tag or commit. Empty means default branch.">
-                    <input
-                      className="input"
-                      value={githubRef}
-                      placeholder="main"
-                      onChange={(event) => setGithubRef(event.target.value)}
-                    />
-                  </Field>
+        <Panel title="Current project" actions={activeProject ? <Badge tone="accent">selected</Badge> : undefined}>
+          {!activeProject ? (
+            <Empty title="No project selected">Select a project to see its plan and reports.</Empty>
+          ) : (
+            <div className="side-stack">
+              <div className="spec-facts">
+                <div><span>Name</span><strong>{activeProject.name}</strong></div>
+                <div><span>Type</span><strong>{activeProject.template}</strong></div>
+                <div><span>Created</span><strong>{formatDate(activeProject.created_at)}</strong></div>
+                <div><span>Last updated</span><strong>{formatDate(activeProject.created_at)}</strong></div>
+              </div>
+
+              <div className="subpanel">
+                <h3>Saved plan</h3>
+                {!spec ? (
+                  <p>No plan yet. Open this project in Build and generate one.</p>
+                ) : (
+                  <>
+                    <p>{(spec.project_id || 'plan').slice(0, 8)} - v{spec.version}</p>
+                    <div className="actions" style={{ marginTop: 10 }}>
+                      <Button size="sm" variant="subtle" onClick={() => onNavigate('build')}>Open in Build</Button>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="subpanel">
+                <h3>Recent builds</h3>
+                {runs.length === 0 ? (
+                  <p>No builds yet for this project.</p>
+                ) : (
+                  <div className="entity-list">
+                    {runs.slice(0, 6).map((run) => (
+                      <div className="entity-row" key={run.id}>
+                        <div className="entity-main">
+                          <StatusDot tone={toneForStatus(run.status)} />
+                          <div>
+                            <div className="entity-name">{run.status}</div>
+                            <div className="entity-sub">{formatTime(run.started_at ?? run.finished_at)} - {run.id.slice(0, 10)}...</div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="table-action"
+                          onClick={() => {
+                            void selectRun(run.id);
+                            onNavigate('build');
+                          }}
+                        >
+                          View
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </Panel>
+      </div>
+
+      <Panel title="Import code (optional)" actions={activeProject ? <Badge tone="neutral">{activeProject.name}</Badge> : <Badge tone="muted">select a project</Badge>}>
+        <p className="panel-note">Optional. If you already have code, you can import it here. You can skip this and just use an idea in Build.</p>
+        {!activeProject ? (
+          <Empty title="Select a project first">Imports are saved inside a project.</Empty>
+        ) : (
+          <div className="side-stack">
+            {importError && <div className="inline-error">{importError}</div>}
+
+            <div className="import-grid">
+              <div className="subpanel">
+                <h3>Import from GitHub</h3>
+                <p>Paste a public GitHub repo URL.</p>
+                <div className="field" style={{ marginBottom: 10 }}>
+                  <label className="field-label" htmlFor="gh-url">Repo URL</label>
+                  <input
+                    id="gh-url"
+                    className="input"
+                    value={githubUrl}
+                    onChange={(event) => setGithubUrl(event.target.value)}
+                    placeholder="https://github.com/owner/repo"
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="field" style={{ marginBottom: 10 }}>
+                  <label className="field-label" htmlFor="gh-ref">Branch or tag (optional)</label>
+                  <input
+                    id="gh-ref"
+                    className="input"
+                    value={githubRef}
+                    onChange={(event) => setGithubRef(event.target.value)}
+                    placeholder="main"
+                    autoComplete="off"
+                  />
+                </div>
+                <Button
+                  variant="subtle"
+                  onClick={() => void onGithubImport()}
+                  loading={importBusy === 'github'}
+                  disabled={githubUrl.trim().length < 8}
+                >
+                  Import repo
+                </Button>
+              </div>
+
+              <div className="subpanel">
+                <h3>Upload a ZIP</h3>
+                <p>Upload a .zip file of your project.</p>
+                <div className="upload-row">
+                  <input
+                    ref={fileInput}
+                    className="hidden-file"
+                    type="file"
+                    accept=".zip,application/zip"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] ?? null;
+                      selectedFile.current = file;
+                      setFileName(file?.name ?? '');
+                    }}
+                  />
+                  <Button variant="subtle" onClick={() => fileInput.current?.click()}>
+                    Choose ZIP
+                  </Button>
+                  <span className="file-name">{fileName || 'No file chosen'}</span>
+                </div>
+                <div className="actions" style={{ marginTop: 10 }}>
                   <Button
                     variant="primary"
-                    disabled={githubUrl.trim().length < 10}
-                    loading={importBusy === 'github'}
-                    onClick={() => void submitGithub()}
-                  >
-                    Import GitHub
-                  </Button>
-                  <Button
+                    onClick={() => void onZipImport()}
                     loading={importBusy === 'zip'}
-                    onClick={() => fileInput.current?.click()}
+                    disabled={!fileName}
                   >
                     Upload ZIP
                   </Button>
-                  <input
-                    ref={fileInput}
-                    type="file"
-                    accept=".zip,application/zip"
-                    className="hidden-file"
-                    onChange={(event) => void submitZip(event.target.files?.[0] ?? null)}
-                  />
                 </div>
-                {importError && <p className="inline-error">{importError}</p>}
+              </div>
+            </div>
 
-                {imports.length === 0 ? (
-                  <p className="dim">No imports for this project yet.</p>
-                ) : (
-                  <div className="table-wrap">
-                    <table className="table compact">
-                      <thead>
-                        <tr>
-                          <th>Source</th>
-                          <th>Kind</th>
-                          <th>Files</th>
-                          <th>Size</th>
-                          <th>Secrets</th>
-                          <th>Status</th>
-                          <th>Imported</th>
+            <div className="subpanel">
+              <h3>Imported files</h3>
+              {imports.length === 0 ? (
+                <p className="dim">No imports yet.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="table compact">
+                    <thead>
+                      <tr>
+                        <th>Source</th>
+                        <th>Status</th>
+                        <th>Files</th>
+                        <th>When</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {imports.map((item) => (
+                        <tr key={item.id}>
+                          <td>
+                            <div className="cell-title">
+                              <span className="name">{item.source === 'github' ? (item.source ?? 'GitHub repo') : (item.source ?? 'ZIP file')}</span>
+                              <span className="cell-sub">{item.source}</span>
+                            </div>
+                          </td>
+                          <td><Badge tone={toneForStatus(item.status)}>{item.status}</Badge></td>
+                          <td className="mono dim">{item.file_count} files / {formatBytes(item.total_bytes)}</td>
+                          <td className="mono dim">{formatDate(item.created_at)}</td>
                         </tr>
-                      </thead>
-                      <tbody>
-                        {imports.map((record) => (
-                          <tr key={record.id}>
-                            <td className="mono">{record.source ?? record.id.slice(0, 8)}</td>
-                            <td>
-                              <Badge tone="neutral">{record.kind}</Badge>
-                            </td>
-                            <td>{record.file_count}</td>
-                            <td className="mono dim">{formatBytes(record.total_bytes)}</td>
-                            <td>
-                              <Badge tone={record.secret_findings > 0 ? 'bad' : 'good'}>
-                                {record.secret_findings}
-                              </Badge>
-                            </td>
-                            <td>
-                              <Badge tone={toneForStatus(record.status)}>{record.status}</Badge>
-                            </td>
-                            <td className="dim">{formatDate(record.created_at)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </>
-            )}
-          </Panel>
-        </div>
-      </div>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </Panel>
     </div>
   );
 }

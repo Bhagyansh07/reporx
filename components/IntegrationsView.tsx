@@ -6,7 +6,6 @@ import {
   Badge,
   Button,
   Empty,
-  KeyValue,
   Panel,
   ViewHead,
   formatCost,
@@ -15,10 +14,9 @@ import {
   toneForStatus,
 } from './ui';
 
-export default function IntegrationsView() {
+export default function IntegrationsView({ embedded = false }: { embedded?: boolean }) {
   const {
     meta,
-    mode,
     providers,
     apis,
     usage,
@@ -40,371 +38,233 @@ export default function IntegrationsView() {
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
 
   const llmProviders = providers.filter((provider) => provider.kind === 'llm');
-  const serviceProviders = providers.filter((provider) => provider.kind !== 'llm');
   const liveLlm = llmProviders.filter((provider) => provider.status === 'live');
-  const canManage = mode === 'db';
 
-  return (
-    <div className="view">
-      <ViewHead
-        code="03 / INTEGRATIONS"
-        title="Models and APIs"
-        description="Ollama is the default self-host model. Cloud keys are optional. Every fallback is visible, and a missing key never fakes a live call."
-        aside={
-          <div className="head-badges">
-            <Badge tone={liveLlm.length > 0 ? 'good' : 'muted'}>
-              llm {meta?.llm.mode ?? '…'}
-              {liveLlm.length === 0 ? ' · no live provider' : ''}
-            </Badge>
-            <Badge tone={meta?.llm.ollama_configured ? 'good' : 'muted'}>
-              ollama {meta?.llm.ollama_configured ? meta.llm.ollama_model : 'off'}
-            </Badge>
-          </div>
-        }
-      />
+  const content = (
+    <div className={embedded ? 'view embedded' : 'view'}>
+      {!embedded && (
+        <ViewHead
+          code="Advanced"
+          title="AI and connections"
+          description="RepoRx works in demo mode without any key. Add a local Ollama model or a cloud key only if you want real AI output."
+          aside={
+            <>
+              <Badge tone={llmProviders.some((p) => p.status === 'live') ? 'good' : 'muted'}>
+                {liveLlm.length} real AI connection{liveLlm.length === 1 ? '' : 's'}
+              </Badge>
+              <Button
+                size="sm"
+                variant="subtle"
+                onClick={() => void Promise.all([loadProviders(), loadApis(), loadUsage()])}
+                loading={busy === 'providers' || busy === 'apis' || busy === 'usage'}
+              >
+                Refresh
+              </Button>
+            </>
+          }
+        />
+      )}
 
-      <Panel index="01" title="LLM router" actions={<span className="panel-note mono">ollama → gemini → groq → openrouter → template</span>}>
-        <div className="llm-grid">
-          <div className="llm-card">
-            <p className="kicker">Mode</p>
-            <p className="big-inline">{meta?.llm.mode ?? '—'}</p>
-            <p className="dim">Server-side setting: <code>LLM_MODE</code></p>
+      {embedded && (
+        <div className="section-inline-head">
+          <div>
+            <h2>AI and connections</h2>
+            <p>Demo works without keys. Add a real AI only if you want it.</p>
           </div>
-          <div className="llm-card">
-            <p className="kicker">Ollama</p>
-            <p className="big-inline">
-              {meta?.llm.ollama_configured ? meta.llm.ollama_model : 'not configured'}
-            </p>
-            <p className="dim">
-              {meta?.llm.ollama_configured
-                ? 'Endpoint configured via OLLAMA_BASE_URL. Run a provider test below to verify it.'
-                : 'Start Ollama and set OLLAMA_BASE_URL to use a local model.'}
-            </p>
-          </div>
-          <div className="llm-card">
-            <p className="kicker">Live calls</p>
-            <p className="big-inline">
-              {meta?.llm.live ? (liveLlm.length > 0 ? 'enabled' : 'no live provider') : 'disabled'}
-            </p>
-            <p className="dim">
-              {liveLlm.length > 0
-                ? 'At least one provider is configured; every call still labels its source.'
-                : 'Template output stays deterministic and labelled until a provider responds.'}
-            </p>
-          </div>
+          <Button
+            size="sm"
+            variant="subtle"
+            onClick={() => void Promise.all([loadProviders(), loadApis(), loadUsage()])}
+            loading={busy === 'providers' || busy === 'apis' || busy === 'usage'}
+          >
+            Refresh
+          </Button>
         </div>
+      )}
 
-        {mode !== 'db' && (
-          <div className="banner inline">
-            Provider keys and usage need Postgres. The model router itself reports its mode above.
+      <Panel
+        title="AI options"
+        actions={<Badge tone="neutral">order: Local Ollama, then cloud, then demo</Badge>}
+      >
+        <p className="panel-note">
+          <strong>You do not need to set this up.</strong> The demo plan works right now. Ollama is for local/private AI. Cloud keys are optional.
+        </p>
+        {llmProviders.length === 0 ? (
+          <Empty title="AI info not available">The server did not report AI options.</Empty>
+        ) : (
+          <div className="llm-grid">
+            {llmProviders.map((provider: any) => {
+              const id = String(provider.name ?? provider.id ?? '');
+              const test = (providerTests as any)[id];
+              const draft = drafts[id] ?? '';
+              const isOllama = id === 'ollama';
+              const status = String(provider.status ?? 'unconfigured');
+              const statusLabel = status === 'live' ? 'ready' : status === 'configured' ? 'set up' : 'not set up';
+              const modelLabel = Array.isArray(provider.models) ? provider.models[0] : (provider.model ?? provider.base_url ?? 'default');
+              const configured = Boolean(provider.has_key ?? provider.configured ?? (status !== 'unconfigured' && status !== 'mock'));
+              return (
+                <div className={`llm-card${status === 'live' ? ' active' : ''}`} key={id}>
+                  <div className="llm-top">
+                    <div>
+                      <p className="kicker">{isOllama ? 'Local AI' : 'Cloud AI'}</p>
+                      <h3>{provider.name ?? id}</h3>
+                    </div>
+                    <Badge tone={toneForStatus(status)}>{statusLabel}</Badge>
+                  </div>
+
+                  <dl className="llm-meta">
+                    <div><dt>Type</dt><dd>{provider.kind ?? (isOllama ? 'local' : 'cloud')}</dd></div>
+                    <div><dt>Model / setup</dt><dd className="mono">{modelLabel || 'default'}</dd></div>
+                    <div><dt>Last check</dt><dd>{provider.last_call_at ? formatTime(provider.last_call_at) : 'not checked'}</dd></div>
+                  </dl>
+
+                  {!isOllama && (
+                    <div className="field">
+                      <label className="field-label" htmlFor={`key-${id}`}>API key (optional)</label>
+                      <div className="key-row">
+                        <input
+                          id={`key-${id}`}
+                          className="input"
+                          type={showKey[id] ? 'text' : 'password'}
+                          value={draft}
+                          spellCheck={false}
+                          autoComplete="off"
+                          placeholder={configured ? 'Saved. Enter a new key to replace.' : `Paste ${provider.name ?? id} key`}
+                          onChange={(event) => setDrafts((current) => ({ ...current, [id]: event.target.value }))}
+                        />
+                        <Button size="sm" variant="subtle" onClick={() => setShowKey((current) => ({ ...current, [id]: !current[id] }))}>
+                          {showKey[id] ? 'Hide' : 'Show'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {isOllama && (
+                    <p className="meta-line">
+                      {status === 'live' || configured ? 'Ollama is available for this app.' : 'Ollama was not found. The demo plan still works.'}
+                    </p>
+                  )}
+
+                  <div className="actions wrap">
+                    <Button size="sm" variant="subtle" onClick={() => void testProvider(id)} loading={busy === `provider:${id}`}>
+                      Test connection
+                    </Button>
+                    {!isOllama && (
+                      <>
+                        <Button size="sm" variant="primary" disabled={draft.trim().length < 4}
+                          onClick={async () => { await saveProviderKey(id, draft); setDrafts((current) => ({ ...current, [id]: '' })); }}
+                          loading={busy === `key:${id}`}>
+                          Save key
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={!configured} onClick={() => void deleteProviderKey(id)} loading={busy === `key:${id}`}>
+                          Remove
+                        </Button>
+                      </>
+                    )}
+                  </div>
+
+                  {test && (
+                    <div className="banner dim">
+                      <strong className={test.ok ? 'tone-good' : 'tone-bad'}>{test.ok ? 'Connection OK' : 'Connection failed'}</strong>
+                      <span> - {(test as any).note ?? (test as any).error ?? (test.latency_ms ? `${Math.round(test.latency_ms)} ms` : (test as any).status ?? '')}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
+      </Panel>
 
-        <div className="table-wrap">
-          {llmProviders.length === 0 ? (
-            <Empty title="No provider data">
-              {canManage ? 'Refresh to load the router table.' : 'Connect Postgres to manage keys.'}
-            </Empty>
-          ) : (
+      <Panel
+        title="Other connections (optional)"
+        actions={<Badge tone="muted">{apis.length} items</Badge>}
+      >
+        <p className="panel-note">
+          These are extra service connections the build system can use. For normal demo use, you can ignore this.
+        </p>
+        {apis.length === 0 ? (
+          <Empty title="No extra connections">Nothing to show.</Empty>
+        ) : (
+          <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th>Provider</th>
+                  <th>Name</th>
                   <th>Status</th>
-                  <th>Key</th>
-                  <th>Models</th>
-                  <th>Latency</th>
-                  <th>Usage</th>
-                  <th aria-label="Actions" />
+                  <th>Type</th>
+                  <th>Last check</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {llmProviders.map((provider) => {
-                  const test = providerTests[provider.name];
-                  const local = provider.name === 'ollama';
+                {apis.map((slot: any) => {
+                  const id = String(slot.name ?? slot.id ?? '');
+                  const test = (apiTests as any)[id];
+                  const isKilled = Boolean(slot.killed ?? slot.kill_switch);
+                  const status = String(slot.status ?? 'unconfigured');
+                  const label = isKilled ? 'turned off' : status === 'live' ? 'ready' : status === 'unconfigured' ? 'not set up' : status;
                   return (
-                    <tr key={provider.name}>
+                    <tr key={id}>
                       <td>
-                        <strong>{provider.name}</strong>
-                        <div className="dim">
-                          fallback → {provider.fallback ?? 'template'}
+                        <div className="cell-title">
+                          <span className="name">{slot.name ?? id}</span>
+                          <span className="cell-sub mono">{slot.purpose ?? id}</span>
                         </div>
                       </td>
+                      <td><Badge tone={isKilled ? 'bad' : toneForStatus(status)}>{label}</Badge></td>
+                      <td className="mono dim">{slot.kind ?? 'service'}</td>
+                      <td className="mono dim">{test ? `${test.ok ? 'ok' : 'failed'} ${formatMs(test.latency_ms)}` : (slot.last_call_at ? formatTime(slot.last_call_at) : 'not checked')}</td>
                       <td>
-                        <Badge tone={toneForStatus(provider.status)}>{provider.status}</Badge>
-                        {provider.simulated && <div className="dim tiny">simulated</div>}
-                      </td>
-                      <td className="mono dim">
-                        {local
-                          ? 'local endpoint'
-                          : provider.has_key
-                            ? `…${provider.key_last4 ?? '****'}`
-                            : 'none'}
-                      </td>
-                      <td className="mono dim">{provider.models.join(', ') || '—'}</td>
-                      <td className="mono dim">{provider.latency_ms === null ? '—' : formatMs(provider.latency_ms)}</td>
-                      <td className="mono dim">
-                        {provider.quota_limit ? `${provider.quota_used}/${provider.quota_limit}` : provider.quota_used}
-                      </td>
-                      <td className="cell-actions">
                         <div className="row-actions">
-                          <Button
-                            size="sm"
-                            variant="subtle"
-                            loading={busy === `provider:${provider.name}`}
-                            onClick={() => void testProvider(provider.name)}
-                          >
-                            Test
-                          </Button>
-                          {!local && provider.has_key && (
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              loading={busy === `key:${provider.name}`}
-                              onClick={() => void deleteProviderKey(provider.name)}
-                            >
-                              Revoke
-                            </Button>
-                          )}
-                          {!local && !provider.has_key && (
-                            <button
-                              type="button"
-                              className="mini"
-                              onClick={() =>
-                                setShowKey((prev) => ({ ...prev, [provider.name]: !prev[provider.name] }))
-                              }
-                            >
-                              {showKey[provider.name] ? 'close' : 'add key'}
+                          <button type="button" className="table-action" onClick={() => void testApi(id)}>
+                            {busy === `api:${id}` ? 'Testing...' : 'Test'}
+                          </button>
+                          {isKilled ? (
+                            <button type="button" className="table-action" onClick={() => void restoreApi(id)}>
+                              {busy === `api:${id}` ? 'Saving...' : 'Turn on'}
+                            </button>
+                          ) : (
+                            <button type="button" className="table-action danger" onClick={() => void killApi(id)}>
+                              {busy === `api:${id}` ? 'Saving...' : 'Turn off'}
                             </button>
                           )}
                         </div>
-                        {test && (
-                          <p className={`test-note ${test.ok ? 'ok' : 'bad'}`}>
-                            {test.ok ? 'ok' : 'fail'} · {test.note}
-                            {test.simulated ? ' (simulated)' : ''}
-                          </p>
-                        )}
-                        {!local && !provider.has_key && showKey[provider.name] && (
-                          <div className="key-row">
-                            <input
-                              className="input"
-                              type="password"
-                              autoComplete="off"
-                              placeholder={`${provider.name} API key`}
-                              value={drafts[provider.name] ?? ''}
-                              onChange={(event) =>
-                                setDrafts((prev) => ({ ...prev, [provider.name]: event.target.value }))
-                              }
-                            />
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              loading={busy === `key:${provider.name}`}
-                              onClick={() => {
-                                void saveProviderKey(provider.name, drafts[provider.name] ?? '').then(() => {
-                                  setDrafts((prev) => ({ ...prev, [provider.name]: '' }));
-                                  setShowKey((prev) => ({ ...prev, [provider.name]: false }));
-                                });
-                              }}
-                            >
-                              Store
-                            </Button>
-                          </div>
-                        )}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-          )}
-        </div>
+          </div>
+        )}
       </Panel>
 
-      <div className="split">
-        <Panel
-          index="02"
-          title="API mesh"
-          actions={
-            <Button size="sm" variant="subtle" onClick={() => void loadApis()} disabled={!canManage}>
-              Reload
-            </Button>
-          }
-        >
-          {apis.length === 0 ? (
-            <Empty title="No API slots loaded">
-              {canManage ? 'Reload the mesh to see the ten free-tier slots.' : 'Connect Postgres to read the mesh.'}
-            </Empty>
+      <div className="grid-two">
+        <Panel title="Usage (this project)">
+          {!usage ? (
+            <Empty title="No usage yet">Usage appears after AI or build activity.</Empty>
           ) : (
-            <div className="table-wrap">
-              <table className="table compact">
-                <thead>
-                  <tr>
-                    <th>Slot</th>
-                    <th>Status</th>
-                    <th>Fallback</th>
-                    <th>Latency</th>
-                    <th aria-label="Actions" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {apis.map((slot) => {
-                    const test = apiTests[slot.name];
-                    const down = slot.status === 'down';
-                    return (
-                      <tr key={slot.name}>
-                        <td>
-                          <strong>{slot.name}</strong>
-                          <div className="dim tiny">{slot.purpose ?? '—'}</div>
-                          {test && (
-                            <p className={`test-note ${test.ok ? 'ok' : 'bad'}`}>
-                              {test.note}
-                              {test.simulated ? ' (simulated)' : ''}
-                            </p>
-                          )}
-                        </td>
-                        <td>
-                          <Badge tone={toneForStatus(slot.status)}>{slot.status}</Badge>
-                        </td>
-                        <td className="dim">{slot.fallback ?? '—'}</td>
-                        <td className="mono dim">{slot.latency_ms === null ? '—' : formatMs(slot.latency_ms)}</td>
-                        <td className="cell-actions">
-                          <div className="row-actions">
-                            <Button
-                              size="sm"
-                              variant="subtle"
-                              loading={busy === `api:${slot.name}`}
-                              onClick={() => void testApi(slot.name)}
-                            >
-                              Test
-                            </Button>
-                            {down ? (
-                              <Button
-                                size="sm"
-                                loading={busy === `api:${slot.name}`}
-                                onClick={() => void restoreApi(slot.name)}
-                              >
-                                Restore
-                              </Button>
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="danger"
-                                loading={busy === `api:${slot.name}`}
-                                onClick={() => void killApi(slot.name)}
-                              >
-                                Kill
-                              </Button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="usage-grid">
+              <div className="stat"><span className="stat-label">Tokens in</span><span className="stat-value small">{(usage as any).tokens_in ?? (usage as any).totals?.tokens ?? 0}</span></div>
+              <div className="stat"><span className="stat-label">Tokens out</span><span className="stat-value small">{(usage as any).tokens_out ?? 0}</span></div>
+              <div className="stat"><span className="stat-label">Estimated cost</span><span className="stat-value small">{formatCost((usage as any).cost_usd ?? (usage as any).totals?.cost_usd ?? 0)}</span></div>
+              <div className="stat"><span className="stat-label">Calls</span><span className="stat-value small">{((usage as any).by_model ?? []).reduce((n: number, m: any) => n + (m.calls ?? 0), 0)}</span></div>
             </div>
           )}
         </Panel>
 
-        <Panel
-          index="03"
-          title="Usage"
-          actions={
-            <Button
-              size="sm"
-              variant="subtle"
-              onClick={() => {
-                void loadProviders();
-                void loadUsage();
-              }}
-              disabled={!canManage}
-            >
-              Refresh
-            </Button>
-          }
-        >
-          {!usage ? (
-            <Empty title="No usage data">
-              Recorded calls appear here. Demo mode records zero-cost template calls.
-            </Empty>
-          ) : (
-            <>
-              <KeyValue
-                columns={3}
-                items={[
-                  { key: 'period', value: usage.period },
-                  { key: 'tokens in', value: usage.tokens_in.toLocaleString() },
-                  { key: 'tokens out', value: usage.tokens_out.toLocaleString() },
-                  { key: 'cost', value: formatCost(usage.cost_usd) },
-                  {
-                    key: 'source',
-                    value: usage.simulated ? 'simulated' : 'live',
-                    tone: usage.simulated ? 'warn' : 'good',
-                  },
-                ]}
-              />
-              {usage.by_model.length > 0 ? (
-                <div className="table-wrap">
-                  <table className="table compact">
-                    <thead>
-                      <tr>
-                        <th>Model</th>
-                        <th>Calls</th>
-                        <th>In</th>
-                        <th>Out</th>
-                        <th>Cost</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {usage.by_model.map((row) => (
-                        <tr key={`${row.provider}-${row.model}`}>
-                          <td>
-                            <strong>{row.model}</strong>
-                            <div className="dim tiny">{row.provider}</div>
-                          </td>
-                          <td className="mono">{row.calls}</td>
-                          <td className="mono dim">{row.tokens_in.toLocaleString()}</td>
-                          <td className="mono dim">{row.tokens_out.toLocaleString()}</td>
-                          <td className="mono">{formatCost(row.cost_usd)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="dim">No per-model usage in this period.</p>
-              )}
-            </>
-          )}
+        <Panel title="App status">
+          <dl className="kv">
+            <div className="kv-item"><dt>App version</dt><dd className="mono">{meta?.version ?? '0.0.0'}</dd></div>
+            <div className="kv-item"><dt>Mode</dt><dd>{meta?.demo_mode ? 'Demo (no setup needed)' : 'Real workspace'}</dd></div>
+            <div className="kv-item"><dt>Data</dt><dd>{meta?.features.database ? 'Saved in database' : 'Local demo'}</dd></div>
+            <div className="kv-item"><dt>AI</dt><dd>{meta?.llm.live ? `Real AI (${meta.llm.mode})` : 'Demo plan (no AI key)'}</dd></div>
+          </dl>
         </Panel>
       </div>
-
-      <Panel index="04" title="Service slots" actions={<span className="panel-note mono">configuration, not proof</span>}>
-        {serviceProviders.length === 0 ? (
-          <Empty title="No service rows">
-            Service slots describe what is wired. They do not prove dashboard rules.
-          </Empty>
-        ) : (
-          <div className="service-grid">
-            {serviceProviders.map((provider) => (
-              <div className="service-card" key={provider.name}>
-                <div className="service-top">
-                  <strong>{provider.name}</strong>
-                  <Badge tone={toneForStatus(provider.status)}>{provider.status}</Badge>
-                </div>
-                <p className="dim">{provider.models.join(', ') || 'single endpoint'}</p>
-                <p className="mono tiny dim">
-                  key {provider.has_key ? `…${provider.key_last4 ?? '****'}` : 'server env'}
-                </p>
-                <p className="mono tiny dim">
-                  last call {formatTime(provider.last_call_at)}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
-      </Panel>
     </div>
   );
+
+  return content;
 }

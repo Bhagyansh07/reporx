@@ -8,24 +8,10 @@ import { API_BASE } from '../lib/api';
 import { Badge, Button, StatusDot, formatTime, toneForStatus } from './ui';
 
 const NAV: Array<{ key: ViewKey; code: string; label: string; sub: string }> = [
-  { key: 'build', code: '01', label: 'Build', sub: 'brief to proof' },
-  { key: 'projects', code: '02', label: 'Projects', sub: 'workspace + imports' },
-  { key: 'integrations', code: '03', label: 'Integrations', sub: 'models + APIs' },
-  { key: 'security', code: '04', label: 'Security', sub: 'gate + isolation' },
-  { key: 'audit', code: '05', label: 'Audit', sub: 'chain + bundle' },
+  { key: 'build', code: '1', label: 'Build', sub: 'idea to working report' },
+  { key: 'projects', code: '2', label: 'Projects', sub: 'saved projects and imports' },
+  { key: 'advanced', code: '3', label: 'Advanced', sub: 'connections, checks, records' },
 ];
-
-function edgeSummary(edge: Record<string, unknown>): { enabled: number; total: number } {
-  const keys = ['turnstile', 'ai_gateway', 'r2', 'origin_lock', 'access'];
-  let enabled = 0;
-  for (const key of keys) {
-    const value = edge[key];
-    if (value && typeof value === 'object' && (value as { enabled?: boolean }).enabled) {
-      enabled += 1;
-    }
-  }
-  return { enabled, total: keys.length };
-}
 
 function Brand() {
   return (
@@ -38,7 +24,7 @@ function Brand() {
       </span>
       <span className="brand-text">
         <strong>RepoRx</strong>
-        <small>build operations</small>
+        <small>idea to build report</small>
       </span>
     </div>
   );
@@ -51,32 +37,23 @@ function BootScreen() {
       <div className="boot-panel">
         <Brand />
         <div className="boot-lines" aria-live="polite">
-          <p>
-            <span className="boot-ok">[ok]</span> api target <code>{API_BASE || 'same-origin'}</code>
-          </p>
-          <p>
-            <span className="boot-ok">[ok]</span> {meta ? `config v${meta.version} / ${meta.env}` : 'reading /api/meta/config'}
-          </p>
-          <p>
-            <span className="boot-ok">[ok]</span> demo identity + membership
-          </p>
-          <p>
-            <span className="boot-wait">[..]</span> hydrating workspace
-            <span className="boot-cursor" />
-          </p>
+          <p><span className="boot-ok">ok</span> api target <code>{API_BASE || 'same-origin'}</code></p>
+          <p><span className="boot-ok">ok</span> {meta ? `app v${meta.version} / ${meta.env}` : 'loading app config'}</p>
+          <p><span className="boot-ok">ok</span> preparing demo workspace</p>
+          <p><span className="boot-wait">..</span> loading your workspace</p>
         </div>
         {error && (
           <>
             <p className="boot-error">{error}</p>
             <div className="boot-actions">
               <Button variant="primary" onClick={() => void bootstrap()}>
-                Retry connection
+                Try again
               </Button>
             </div>
             <div className="boot-help">
-              <p>Start the API from the repo root:</p>
+              <p>Start the app server from the repo root:</p>
               <pre>{'cd backend\npython run_dev.py'}</pre>
-              <p>For the single-URL build run `docker compose up --build`.</p>
+              <p>Or run the full app with <code>docker compose up --build</code>.</p>
             </div>
           </>
         )}
@@ -94,23 +71,23 @@ function AuthGate() {
     <div className="boot">
       <div className="boot-panel auth-panel">
         <Brand />
-        <h1>{demoMode ? 'Demo sign-in could not start' : 'Authentication required'}</h1>
+        <h1>{demoMode ? 'Could not open the demo' : 'Sign in required'}</h1>
         <p className="auth-copy">
           {demoMode
-            ? 'This deployment runs in demo mode, but the local token could not be minted. Check the API logs and retry.'
-            : 'This deployment has demo mode disabled. Paste a Supabase access token to enter your own workspace.'}
+            ? 'Demo mode is on, but the demo workspace could not be opened. Check that the server is running, then try again.'
+            : 'Demo mode is off for this deployment. Paste a Supabase access token to open your workspace.'}
         </p>
         {error && <p className="boot-error">{error}</p>}
         {demoMode ? (
           <div className="boot-actions">
             <Button variant="primary" onClick={() => void bootstrap()} loading={busy === 'auth'}>
-              Retry demo sign-in
+              Open demo
             </Button>
           </div>
         ) : (
           <div className="auth-form">
             <label className="field-label" htmlFor="access-token">
-              Supabase access token
+              Access token
             </label>
             <textarea
               id="access-token"
@@ -118,7 +95,7 @@ function AuthGate() {
               rows={4}
               value={raw}
               spellCheck={false}
-              placeholder="eyJhbGciOi..."
+              placeholder="Paste your access token"
               onChange={(event) => setRaw(event.target.value)}
             />
             <Button
@@ -127,12 +104,9 @@ function AuthGate() {
               loading={busy === 'auth'}
               onClick={() => void signInWithToken(raw)}
             >
-              Use token
+              Continue
             </Button>
-            <p className="field-hint">
-              The token is held in memory for this tab only. Tenant and role are resolved from
-              memberships, never from token claims.
-            </p>
+            <p className="field-hint">The token stays only in this browser tab.</p>
           </div>
         )}
       </div>
@@ -142,83 +116,75 @@ function AuthGate() {
 
 function TopBar() {
   const { user, tenant, meta, busy, refreshAll, resetDemo, signOut, mode } = useWorkspace();
+  const demo = Boolean(user?.demo || meta?.demo_mode);
   return (
     <header className="topbar">
       <Brand />
       <div className="topbar-divider" aria-hidden="true" />
       <div className="topbar-context">
-        <span className="kicker">Workspace</span>
-        <strong>{tenant?.name ?? 'Connecting'}</strong>
-        <Badge tone={mode === 'db' ? 'good' : 'warn'}>{mode === 'db' ? 'postgres' : 'zero-key'}</Badge>
+        <span className="kicker">Your workspace</span>
+        <strong>{tenant?.name ?? 'Loading workspace'}</strong>
+        <Badge tone={mode === 'db' ? 'good' : 'warn'}>{mode === 'db' ? 'saved' : 'demo mode'}</Badge>
       </div>
       <div className="topbar-right">
-        <a className="topbar-link" href="/api/docs" target="_blank" rel="noreferrer">
-          api docs
-        </a>
         <Button size="sm" variant="subtle" onClick={() => void refreshAll()} loading={busy === 'refresh'}>
           Refresh
         </Button>
         <div className="identity">
           <div className="identity-main">
-            <span>{user?.display_name ?? user?.email ?? 'demo operator'}</span>
-            <small>
-              {user?.role ?? 'owner'}
-              {user?.demo ? ' · demo' : ''}
-            </small>
+            <span>{user?.display_name ?? user?.email ?? 'Demo user'}</span>
+            <small>{demo ? 'demo workspace' : (user?.role ?? 'member')}</small>
           </div>
-          {user?.demo ? (
-            <button
-              type="button"
-              className="identity-action"
-              title="Create a fresh demo workspace for this browser"
-              onClick={resetDemo}
-            >
-              reset
+          {demo ? (
+            <button type="button" className="identity-action" title="Start a fresh demo workspace" onClick={resetDemo}>
+              New demo
             </button>
           ) : (
             <button type="button" className="identity-action" onClick={signOut}>
-              exit
+              Sign out
             </button>
           )}
         </div>
       </div>
-      {meta?.demo_mode && <span className="demo-flag">DEMO</span>}
+      {demo && <span className="demo-flag">DEMO</span>}
     </header>
   );
 }
 
 function StatusStrip() {
-  const { health, meta, activeRun, runs } = useWorkspace();
+  const { health, meta, activeRun } = useWorkspace();
   const db = health?.database ?? 'unknown';
-  const edge = meta ? edgeSummary(meta.edge) : { enabled: 0, total: 5 };
   const llm = meta?.llm;
+  const modelLabel = llm
+    ? llm.live
+      ? llm.mode === 'ollama'
+        ? `Local AI (${llm.ollama_model})`
+        : `Cloud AI (${llm.mode})`
+      : 'Demo plan (no AI key needed)'
+    : 'Checking...';
+
   return (
     <div className="status-strip" role="status">
       <span className="status-item">
-        <StatusDot tone={health?.status === 'ok' ? 'good' : 'bad'} />
-        API {health?.status ?? 'unknown'}
+        <StatusDot tone={health?.status === 'ok' ? 'good' : 'warn'} />
+        App {health?.status === 'ok' ? 'ready' : 'starting'}
       </span>
       <span className="status-item">
         <StatusDot tone={db === 'ok' ? 'good' : db === 'not_configured' ? 'warn' : 'bad'} />
-        DB {db === 'not_configured' ? 'not configured' : db}
+        Data {db === 'ok' ? 'saved' : db === 'not_configured' ? 'local demo' : 'issue'}
       </span>
-      <span className="status-item" title="LLM order: Ollama, then cloud keys, then deterministic template.">
+      <span className="status-item" title="RepoRx works without an AI key. Add Ollama or a cloud key later for real AI output.">
         <StatusDot tone={llm?.live ? 'good' : 'muted'} />
-        Model {llm ? `${llm.mode}${llm.ollama_configured ? ` / ${llm.ollama_model}` : ''}` : 'unknown'}
-      </span>
-      <span
-        className="status-item"
-        title="Configured here, not proof of dashboard WAF or Access rules. Capture evidence before claiming them."
-      >
-        <StatusDot tone={edge.enabled > 0 ? 'good' : 'muted'} />
-        Edge {edge.enabled}/{edge.total} configured
+        {modelLabel}
       </span>
       <span className="status-item">
-        <StatusDot tone={activeRun ? toneForStatus(activeRun.status) : 'muted'} pulse={activeRun?.status === 'running'} />
-        Run {activeRun ? `${activeRun.status} / ${formatTime(activeRun.started_at)}` : 'idle'}
+        <StatusDot
+          tone={activeRun ? toneForStatus(activeRun.status) : 'muted'}
+          pulse={activeRun?.status === 'running'}
+        />
+        {activeRun ? `Last build: ${activeRun.status} (${formatTime(activeRun.started_at)})` : 'No build yet'}
       </span>
-      <span className="status-item status-spacer">History {runs.length}</span>
-      <span className="status-item mono-dim">v{meta?.version ?? '0.0.0'}</span>
+      <span className="status-item status-spacer mono-dim">v{meta?.version ?? '0.0.0'}</span>
     </div>
   );
 }
@@ -232,7 +198,7 @@ export default function Shell({
   onNavigate: (view: ViewKey) => void;
   children: ReactNode;
 }) {
-  const { status, mode, notice, dismissNotice, meta } = useWorkspace();
+  const { status, mode, notice, dismissNotice } = useWorkspace();
 
   if (status === 'loading' && mode === 'loading') return <BootScreen />;
   if (status === 'error' || mode === 'offline') return <BootScreen />;
@@ -244,7 +210,7 @@ export default function Shell({
       <StatusStrip />
       <div className="shell-body">
         <aside className="rail">
-          <nav className="rail-nav" aria-label="Console views">
+          <nav className="rail-nav" aria-label="Main views">
             {NAV.map((item) => (
               <button
                 key={item.key}
@@ -262,9 +228,11 @@ export default function Shell({
             ))}
           </nav>
           <div className="rail-foot">
-            <p className="kicker">Policy</p>
-            <p>Zero keys required. Every simulated result is labelled. Unverified protection is never claimed.</p>
-            <p className="mono-dim">API /api · v{meta?.version ?? '0.0.0'}</p>
+            <p className="kicker">How it works</p>
+            <p>1. Write your app idea.</p>
+            <p>2. Generate a simple plan.</p>
+            <p>3. Run the build and get a report.</p>
+            <p className="mono-dim">No AI key needed for demo.</p>
           </div>
         </aside>
         <main className="main">{children}</main>
@@ -274,7 +242,7 @@ export default function Shell({
           <StatusDot tone={notice.kind === 'ok' ? 'good' : notice.kind === 'err' ? 'bad' : 'warn'} />
           <span>{notice.text}</span>
           <button type="button" onClick={dismissNotice} aria-label="Dismiss">
-            ×
+            Close
           </button>
         </div>
       )}
