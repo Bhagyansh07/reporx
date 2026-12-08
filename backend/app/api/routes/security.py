@@ -280,6 +280,29 @@ async def generate_fix_prompt(
     _, files = build_fix_prompt(finding)
     return FixPromptOut(prompt=prompt, target_files=files)
 
+@router.post("/security/findings/{finding_id}/guided-fix")
+async def guided_fix_plan(
+    finding_id: UUID,
+    session: DbSession,
+    principal: EditorPrincipal,
+):
+    db = _require_db(session)
+    finding = await get_finding(db, tenant_id=principal.tenant_id, finding_id=finding_id)
+    prompt = await ensure_fix_prompt(db, finding=finding)
+    _, files = build_fix_prompt(finding)
+    return {
+        "finding_id": str(finding_id),
+        "status": "plan_only",
+        "simulated": True,
+        "message": "Guided fix plan generated. No code was changed. Review the suggested fix; automatic apply/test/rescan requires an approved isolated apply workflow (not enabled in this build).",
+        "suggested_patch": {"file": finding.file, "line": finding.line, "action": "replace_or_remove_vulnerable_pattern", "description": prompt, "target_files": files},
+        "requires_approval": True,
+        "applied": False,
+        "tests_ran": False,
+        "rescan_ran": False,
+    }
+
+
 
 @router.post("/security/deps/check", response_model=list[DependencyVerdictOut])
 async def deps_check(
