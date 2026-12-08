@@ -286,8 +286,37 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
         {fixPlan ? <pre className="code-block" style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(fixPlan, null, 2)}</pre> : <p className="muted">No guided fix plan generated yet.</p>}
         {fixPlan?.applied && fixPlan?.patched_content && (
           <div style={{marginTop:10}}>
-            <p className="muted small">Patched content is from the isolated copy (evidence). You can copy it into a PR manually, or use the GitHub fix-PR API when repo credentials/permissions are configured.</p>
-            <Button size="sm" variant="subtle" onClick={() => { void navigator.clipboard.writeText(String(fixPlan.patched_content)); }}>Copy patched content</Button>
+            <p className="muted small">Patched content is from the isolated copy (evidence). Copy it manually, or create a GitHub PR explicitly (requires configured token + repo permissions). Original import is never mutated.</p>
+            <div className="actions" style={{marginBottom:8}}>
+              <Button size="sm" variant="subtle" onClick={() => { void navigator.clipboard.writeText(String(fixPlan.patched_content)); }}>Copy patched content</Button>
+            </div>
+            <details>
+              <summary className="muted small" style={{cursor:'pointer'}}>Create GitHub PR (explicit, permission-gated)</summary>
+              <div style={{display:'grid', gap:8, marginTop:8}}>
+                <input className="input" placeholder="https://github.com/owner/repo" id="fixpr-repo" />
+                <div style={{display:'grid', gap:8, gridTemplateColumns:'1fr 1fr'}}>
+                  <input className="input" placeholder="base branch (e.g. main)" id="fixpr-base" defaultValue="main" />
+                  <input className="input" placeholder="new branch (e.g. reporx/fix-issue)" id="fixpr-branch" />
+                </div>
+                <input className="input" placeholder="Commit message" id="fixpr-commit" defaultValue={`Fix: ${fixPlan?.rule || 'security finding'}`} />
+                <input className="input" placeholder="PR title" id="fixpr-title" defaultValue={`RepoRx guided fix: ${fixPlan?.rule || 'security finding'}`} />
+                <Button size="sm" variant="primary" onClick={async () => {
+                  if (!token) return;
+                  const repo_url = (document.getElementById('fixpr-repo') as HTMLInputElement)?.value;
+                  const base_branch = (document.getElementById('fixpr-base') as HTMLInputElement)?.value;
+                  const new_branch = (document.getElementById('fixpr-branch') as HTMLInputElement)?.value;
+                  const commit_message = (document.getElementById('fixpr-commit') as HTMLInputElement)?.value;
+                  const pr_title = (document.getElementById('fixpr-title') as HTMLInputElement)?.value;
+                  const file_path = String(fixPlan?.file || '');
+                  if (!repo_url || !base_branch || !new_branch || !file_path) { alert('Missing repo/base/new branch/file path.'); return; }
+                  try {
+                    const res = await api.createGithubFixPr(token, { repo_url, base_branch, new_branch, file_path, file_content: String(fixPlan.patched_content), commit_message, pr_title, pr_body: 'Created by RepoRx guided fix (explicit user action). Review before merge.' });
+                    setFixPlan((p:any)=>({...(p||{}), github_pr: res}));
+                  } catch (e:any) { setFixPlan((p:any)=>({...(p||{}), github_pr: { status:'error', message: String(e?.message||e) }})); }
+                }}>Create PR via GitHub API</Button>
+                <p className="muted small">Uses GitHub token permissions. If not configured/permitted, the API returns an honest error.</p>
+              </div>
+            </details>
           </div>
         )}
       </Panel>
