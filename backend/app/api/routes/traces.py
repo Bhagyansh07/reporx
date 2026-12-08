@@ -130,7 +130,36 @@ async def trace_summary(run_id: UUID, session: DbSession, principal: ViewerPrinc
         for k in ("code.filepath", "file", "source.file", "http.route", "route", "url.path"):
             v = attrs.get(k)
             if isinstance(v, str) and v:
-                (file_refs if ("file" in k or (k == "url.path")) else route_refs)[v] += 1
+                (file_refs if ("file" in k or "path" in k) else route_refs)[v] += 1
+
+    # Correlate trace-attributed files/routes to real findings (evidence-based only).
+    finding_correlations = []
+    try:
+        from app.models.security import Finding
+        if file_refs:
+            files = list(file_refs.keys())[:50]
+            frows = (await db.execute(
+                select(Finding).where(
+                    Finding.tenant_id == principal.tenant_id,
+                    Finding.run_id == run_id,
+                    Finding.file.is_not(None),
+                ).order_by(Finding.created_at.desc()).limit(500)
+            )).scalars().all()
+            by_file = {}
+            for f in frows:
+                by_file.setdefault(str(f.file), []).append(f)
+            for file, count in file_refs.most_common(20):
+                matches = []
+                for fk, vals in by_file.items():
+                    if fk == file or fk.endswith(file) or file.endswith(fk):
+                        for ff in vals[:5]:
+                            matches.append({"finding_id": str(ff.id), "rule": ff.rule, "severity": ff.severity, "file": ff.file, "line": ff.line, "status": ff.status})
+                if matches:
+                    finding_correlations.append({"trace_file": file, "span_count": count, "matching_findings": matches[:10]})
+    except Exception:
+        # Correlation is best-effort; trace summary remains real.
+        pass
+
     return {
         "run_id": str(run_id),
         "simulated": False,
@@ -144,11 +173,13 @@ async def trace_summary(run_id: UUID, session: DbSession, principal: ViewerPrinc
         "correlations": {
             "files_seen_in_trace_attributes": [{"file": k, "count": v} for k, v in file_refs.most_common(20)],
             "routes_seen_in_trace_attributes": [{"route": k, "count": v} for k, v in route_refs.most_common(20)],
-            "note": "Correlations are based only on span attributes present in ingested traces. Missing attributes mean no correlation.",
+            "trace_files_to_findings": finding_correlations,
+            "note": "Correlations are based only on ingested trace attributes and stored findings. Missing attributes/findings mean no correlation.",
         },
         "limitations": [
             "Only ingested traces are analyzed. No traces means no runtime evidence.",
             "Service/dependency map is derived from span service names and attributes; it is not inferred.",
+            "Trace-to-finding correlation is attribute/path-name based; it is evidence-backed but not a proof of causality.",
         ],
     }
 

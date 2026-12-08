@@ -197,7 +197,9 @@ export function RuntimeView() {
           <ul className="list">{(summary.services||[]).map((s:any)=><li key={s.name}><span className="mono">{s.name}</span> · {s.span_count} spans</li>)}</ul>
           <div style={{marginTop:8}}><strong>Top operations</strong></div>
           <ul className="list">{(summary.top_operations||[]).slice(0,8).map((s:any)=><li key={s.name}><span className="mono">{s.name}</span> · {s.count}</li>)}</ul>
-          {(summary.correlations?.files_seen_in_trace_attributes||[]).length>0 && <><div style={{marginTop:8}}><strong>Trace?file correlations (from span attrs)</strong></div><ul className="list">{summary.correlations.files_seen_in_trace_attributes.map((x:any)=><li key={x.file}><span className="mono">{x.file}</span> ({x.count})</li>)}</ul></>}
+          {(summary.correlations?.files_seen_in_trace_attributes||[]).length>0 && <><div style={{marginTop:8}}><strong>Trace-file correlations (from span attrs)</strong></div><ul className="list">{summary.correlations.files_seen_in_trace_attributes.map((x:any)=><li key={x.file}><span className="mono">{x.file}</span> ({x.count})</li>)}</ul></>}
+          {(summary.correlations?.routes_seen_in_trace_attributes||[]).length>0 && <><div style={{marginTop:8}}><strong>Trace-route correlations</strong></div><ul className="list">{summary.correlations.routes_seen_in_trace_attributes.map((x:any,i:number)=><li key={i}><span className="mono">{x.route}</span> ({x.count})</li>)}</ul></>}
+          {(summary.correlations?.trace_files_to_findings||[]).length>0 && <><div style={{marginTop:8}}><strong>Trace files → findings (evidence-based)</strong></div><ul className="list">{summary.correlations.trace_files_to_findings.map((c:any,i:number)=><li key={i}><span className="mono">{c.trace_file}</span> · {c.span_count} span(s)<div className="muted small">{(c.matching_findings||[]).slice(0,4).map((f:any)=>`${f.severity}:${f.rule}${f.line?':'+f.line:''}`).join(' · ') || 'no match'}</div></li>)}</ul></>}
           {(summary.limitations||[]).length>0 && <p className="muted small" style={{marginTop:8}}>{summary.limitations.join(' ')}</p>}
         </div> : <p className="muted">No summary yet.</p>}
       </Panel>
@@ -239,8 +241,8 @@ export function IntegrationsView() {
       </Panel>
       <Panel title="What works now / what needs keys">
         <ul className="list">
-          <li><strong>Works now:</strong> demo auth, project import, real local scan rules, findings lifecycle, reports, static intelligence graph, guided-fix plan, isolated-copy apply.</li>
-          <li><strong>Needs env/keys:</strong> Supabase hosted auth, real LLM review, GitHub PR/Merge Guard API token, deployed URL/CORS, Sentry/queue/storage.</li>
+          <li><strong>Works now:</strong> demo auth, project import, real local scan rules, findings lifecycle, reports, static intelligence graph/index, guided-fix isolated-copy apply, real trace ingest/summary, async scan jobs (best-effort in-process).</li>
+          <li><strong>Needs env/keys:</strong> Supabase hosted auth, real LLM review, GitHub PR/Merge Guard token+checks permission, deployed URL/CORS, Sentry/queue/storage, scanner binaries in deploy image.</li>
           <li><strong>Safety:</strong> secrets/keys are never printed; set them in Render/Supabase env settings.</li>
         </ul>
       </Panel>
