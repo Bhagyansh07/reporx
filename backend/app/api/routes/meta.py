@@ -39,7 +39,7 @@ async def meta_config() -> dict[str, object]:
         "env": settings.app_env,
         "demo_mode": settings.demo_mode,
         "features": {
-            "auth": bool(settings.supabase_url),
+            "auth": bool(settings.supabase_url and settings.supabase_anon_key),
             "database": settings.database_configured,
             "queue": bool(settings.upstash_redis_url),
             "inline_worker": settings.worker_inline,
@@ -48,6 +48,12 @@ async def meta_config() -> dict[str, object]:
             "r2": settings.r2_configured,
             "sentry": bool(settings.sentry_dsn),
             "rate_limits": settings.rate_limit_enabled,
+        },
+        "auth": {
+            "provider": "supabase" if (settings.supabase_url and settings.supabase_anon_key) else "demo",
+            "supabase_url": settings.supabase_url if (settings.supabase_url and settings.supabase_anon_key) else None,
+            "supabase_anon_key": settings.supabase_anon_key if (settings.supabase_url and settings.supabase_anon_key) else None,
+            "demo_mode": settings.demo_mode,
         },
         "providers": {
             "gemini": bool(settings.gemini_api_key),

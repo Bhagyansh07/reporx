@@ -75,6 +75,7 @@ class Scan(UuidPkMixin, CreatedAtMixin, Base):
     medium: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     low: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    meta: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
 
 
 class DependencyVerdict(UuidPkMixin, CreatedAtMixin, Base):

@@ -50,6 +50,12 @@ export interface MetaConfig {
     ollama_configured: boolean;
     ollama_model: string;
   };
+  auth?: {
+    provider: 'supabase' | 'demo';
+    supabase_url: string | null;
+    supabase_anon_key: string | null;
+    demo_mode: boolean;
+  };
   api_slots: string[];
   llm_providers: string[];
   service_slots: string[];

@@ -478,6 +478,7 @@ async def scan_run(
         pass
     duration_ms = max(1, int((time.perf_counter() - started) * 1000))
 
+    snapshot = [{"scanner": d.scanner, "severity": d.severity, "rule": d.rule, "file": d.file, "line": d.line, "message": d.message[:300], "node_key": d.node_key} for d in drafts]
     scan = Scan(
         id=uuid.uuid4(),
         tenant_id=tenant_id,
@@ -488,6 +489,7 @@ async def scan_run(
         medium=medium,
         low=low,
         duration_ms=duration_ms,
+        meta={"snapshot": snapshot, "block_severities": sorted(block_severities), "max_findings": max_findings},
     )
     session.add(scan)
 
@@ -1121,13 +1123,36 @@ def _finding_key(f: SecurityFinding) -> tuple[str, str, str, int | None]:
     return (f.scanner or '', f.rule or '', f.file or '', f.line)
 
 
+def _snap_key(item: dict) -> tuple:
+    return (str(item.get('scanner') or ''), str(item.get('rule') or ''), str(item.get('file') or ''), item.get('line'), str(item.get('severity') or ''))
+
 async def compare_scans(session: AsyncSession, *, tenant_id: UUID, run_id: UUID) -> dict[str, object]:
     scans = await list_scans(session, tenant_id=tenant_id, run_id=run_id)
     if len(scans) < 2:
         return {"run_id": str(run_id), "status": "insufficient_history", "baseline_scan_id": str(scans[0].id) if scans else None, "current_scan_id": str(scans[0].id) if scans else None, "new": [], "resolved": [], "recurring": [], "summary": {"new":0,"resolved":0,"recurring":0,"unchanged":0}, "note": "Need at least two scans for baseline comparison."}
     current, baseline = scans[0], scans[1]
-    # We don't store per-scan finding snapshots; compare current open findings by rule/file/line against previous scan counts heuristically using findings created near scans is unreliable.
-    # Honest fallback: compare aggregate counts and report limitation.
+    cur_snap = ((current.meta or {}).get('snapshot') or []) if isinstance(current.meta, dict) else []
+    base_snap = ((baseline.meta or {}).get('snapshot') or []) if isinstance(baseline.meta, dict) else []
+    if cur_snap and base_snap:
+        cur_map = {_snap_key(x): x for x in cur_snap if isinstance(x, dict)}
+        base_map = {_snap_key(x): x for x in base_snap if isinstance(x, dict)}
+        new = [cur_map[k] for k in cur_map.keys() - base_map.keys()]
+        resolved = [base_map[k] for k in base_map.keys() - cur_map.keys()]
+        recurring = [cur_map[k] for k in cur_map.keys() & base_map.keys()]
+        return {
+            "run_id": str(run_id),
+            "status": "snapshot_diff",
+            "baseline_scan_id": str(baseline.id),
+            "current_scan_id": str(current.id),
+            "baseline": {"critical": baseline.critical, "high": baseline.high, "medium": baseline.medium, "low": baseline.low, "created_at": baseline.created_at.isoformat()},
+            "current": {"critical": current.critical, "high": current.high, "medium": current.medium, "low": current.low, "created_at": current.created_at.isoformat()},
+            "new": new[:200],
+            "resolved": resolved[:200],
+            "recurring": recurring[:200],
+            "summary": {"new": len(new), "resolved": len(resolved), "recurring": len(recurring), "unchanged": len(recurring)},
+            "limitations": ["Diff uses stored per-scan finding snapshots (rule/file/line/severity). Line shifts can appear as resolved+new."],
+        }
+    # fallback for older scans without snapshots
     summary = {
         "new": max(0, (current.critical+current.high+current.medium+current.low) - (baseline.critical+baseline.high+baseline.medium+baseline.low)),
         "resolved": max(0, (baseline.critical+baseline.high+baseline.medium+baseline.low) - (current.critical+current.high+current.medium+current.low)),
@@ -1141,6 +1166,9 @@ async def compare_scans(session: AsyncSession, *, tenant_id: UUID, run_id: UUID)
         "current_scan_id": str(current.id),
         "baseline": {"critical": baseline.critical, "high": baseline.high, "medium": baseline.medium, "low": baseline.low, "created_at": baseline.created_at.isoformat()},
         "current": {"critical": current.critical, "high": current.high, "medium": current.medium, "low": current.low, "created_at": current.created_at.isoformat()},
+        "new": [],
+        "resolved": [],
+        "recurring": [],
         "summary": summary,
-        "limitations": ["Per-scan finding snapshots are not persisted yet; this is an aggregate count diff, not exact finding identity diff."],
+        "limitations": ["Older scans lack per-scan snapshots; showing aggregate count diff only."],
     }
