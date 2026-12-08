@@ -643,6 +643,84 @@ def build_fix_prompt(finding: SecurityFinding) -> tuple[str, list[str]]:
     return prompt, files
 
 
+def _suggest_replacement(line: str, rule: str, message: str) -> str | None:
+    s = line
+    low = (rule + " " + message).lower()
+    if "eval(" in s:
+        return s.replace("eval(", "ast.literal_eval(")
+    if "exec(" in s:
+        return "# REMOVED_UNSAFE_EXEC: " + s.strip()
+    if "subprocess" in s and "shell=True" in s:
+        return s.replace("shell=True", "shell=False")
+    if "pickle.load" in s:
+        return "# UNSAFE_PICKLE_LOAD_REMOVED: use a safe format (json) instead\n" + (" " * (len(s) - len(s.lstrip()))) + "raise ValueError('Unsafe pickle deserialization disabled; use JSON')"
+    if "yaml.load" in s and "safe_load" not in s:
+        return s.replace("yaml.load(", "yaml.safe_load(")
+    if "verify=false" in s.lower():
+        return s.replace("verify=False", "verify=True").replace("verify=false", "verify=true")
+    if "md5(" in s.lower() or "sha1(" in s.lower():
+        return s.replace("md5(", "sha256(").replace("sha1(", "sha256(")
+    if "secret" in low or "gitleaks" in low or "api_key" in low or "token" in low:
+        indent = s[:len(s)-len(s.lstrip())]
+        return indent + "# REDACTED_SECRET: move this value to an environment variable/secret manager"
+    return None
+
+
+def build_guided_fix_plan(*, finding: SecurityFinding, file_text: str | None) -> dict:
+    prompt, files = build_fix_prompt(finding)
+    plan = {
+        "finding_id": str(finding.id),
+        "status": "plan_only",
+        "simulated": False,
+        "message": "Guided fix plan generated from real imported source context. No code was changed. Review diff before applying manually; automatic apply/test/rescan is not enabled in this build.",
+        "suggested_patch": {
+            "file": finding.file,
+            "line": finding.line,
+            "action": "replace_or_remove_vulnerable_pattern",
+            "description": prompt,
+            "target_files": files,
+        },
+        "requires_approval": True,
+        "applied": False,
+        "tests_ran": False,
+        "rescan_ran": False,
+        "diff": None,
+    }
+    if not finding.file or file_text is None:
+        plan["message"] = "Guided fix plan generated, but source file content was not available from latest import. No code changed."
+        plan["limitations"] = ["Source file not available; diff not generated."]
+        return plan
+    lines = file_text.splitlines()
+    idx = (finding.line - 1) if isinstance(finding.line, int) and finding.line > 0 else None
+    if idx is None or idx >= len(lines):
+        # try to locate by rule/message token
+        needle = (finding.rule or "").split("/")[-1].split(":")[-1]
+        idx = next((i for i,l in enumerate(lines) if needle and needle.lower() in l.lower()), None)
+    if idx is None:
+        plan["limitations"] = ["Could not locate target line in imported source; diff not generated."]
+        plan["simulated"] = True
+        return plan
+    before = lines[idx]
+    after = _suggest_replacement(before, finding.rule or "", finding.message or "")
+    if after is None:
+        indent = before[:len(before)-len(before.lstrip())]
+        after = indent + f"# TODO: safely remediate {finding.rule or 'finding'} - {finding.message[:120]}"
+        plan["simulated"] = True
+        plan["message"] += " Suggestion is generic because no safe deterministic rewrite rule matched."
+    diff = "\n".join([
+        f"--- a/{finding.file}",
+        f"+++ b/{finding.file}",
+        "@@",
+        f"-{before}",
+        f"+{after}",
+    ])
+    plan["diff"] = diff
+    plan["suggested_patch"]["before"] = before
+    plan["suggested_patch"]["after"] = after
+    plan["suggested_patch"]["line"] = idx + 1
+    return plan
+
+
 async def ensure_fix_prompt(session: AsyncSession, *, finding: SecurityFinding) -> str:
     if finding.fix_prompt:
         return finding.fix_prompt
