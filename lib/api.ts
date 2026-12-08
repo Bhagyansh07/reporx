@@ -370,6 +370,9 @@ export const api = {
   aiReview(token: string, projectId: string, body: { question: string; provider_mode?: string }): Promise<any> {
     return request(`/projects/${projectId}/ai-review`, { token, method: 'POST', body }).then(asJson<any>);
   },
+  guidedFix(token: string, findingId: string): Promise<any> {
+    return request(`/security/findings/${findingId}/guided-fix`, { token, method: 'POST' }).then(asJson<any>);
+  },
   getProjectSbom(token: string, projectId: string): Promise<any> {
     return request(`/projects/${projectId}/sbom`, { token }).then(asJson<any>);
   },
