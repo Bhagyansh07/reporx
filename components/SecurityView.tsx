@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useWorkspace } from '../lib/workspace';
+import { api } from '../lib/api';
 import {
   Badge,
   Button,
@@ -23,6 +24,7 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
     findings,
     scan,
     activeRun,
+    token,
     busy,
     loadPolicy,
     runIsolation,
@@ -32,6 +34,16 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
     updateFindingStatus,
     guidedFix,
   } = useWorkspace();
+  const [scanJob, setScanJob] = useState<any>(null);
+  const [scanJobMsg, setScanJobMsg] = useState<string | null>(null);
+  useEffect(() => {
+    if (!token || !scanJob?.id) return;
+    if (['completed','failed','cancelled'].includes(scanJob.status)) return;
+    const t = setInterval(async () => {
+      try { const j = await api.getScanJob(token, scanJob.id); setScanJob(j); if (j.status === 'completed') void loadFindings(); } catch (e:any) { setScanJobMsg(String(e?.message||e)); }
+    }, 1500);
+    return () => clearInterval(t);
+  }, [token, scanJob?.id, scanJob?.status]);
 
   const [fixPlan, setFixPlan] = useState<any>(null);
   const counts = useMemo(() => {
@@ -128,9 +140,37 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
             >
               Run safety scan (local rules)
             </Button>
+            <Button
+              size="sm"
+              variant="subtle"
+              onClick={async () => {
+                if (!token || !activeRun) return;
+                setScanJobMsg(null);
+                try { const j = await api.startScanJob(token, activeRun.id, 'workspace'); setScanJob(j); }
+                catch (e:any) { setScanJobMsg(String(e?.message||e)); }
+              }}
+              disabled={!activeRun || !token}
+            >
+              Run as background job
+            </Button>
+            {scanJob?.id && !['completed','failed','cancelled'].includes(scanJob.status) && (
+              <Button size="sm" variant="ghost" onClick={async ()=>{ if(!token||!scanJob?.id) return; try{ setScanJob(await api.cancelScanJob(token, scanJob.id)); } catch(e:any){ setScanJobMsg(String(e?.message||e)); } }}>Cancel job</Button>
+            )}
+            {scanJob?.id && ['failed','cancelled','completed'].includes(scanJob.status) && (
+              <Button size="sm" variant="ghost" onClick={async ()=>{ if(!token||!scanJob?.id) return; try{ setScanJob(await api.retryScanJob(token, scanJob.id)); } catch(e:any){ setScanJobMsg(String(e?.message||e)); } }}>Retry job</Button>
+            )}
           </div>
 
           {!activeRun && <div className="banner dim"><p>Run a build first to enable build-specific checks.</p></div>}
+          {scanJob && (
+            <div className="subpanel" style={{ marginTop: 12 }}>
+              <h3>Scan job (async)</h3>
+              <p className="muted small">Job: <span className="mono">{String(scanJob.id).slice(0,8)}</span> · Status: <Badge tone={scanJob.status==='completed'?'good':scanJob.status==='failed'?'bad':scanJob.status==='cancelled'?'muted':'warn'}>{scanJob.status}</Badge> {scanJob.durable === false && <Badge tone="warn">not durable</Badge>}</p>
+              {scanJob.error && <p className="muted small">Error: {scanJob.error}</p>}
+              {scanJob.result && <p className="muted small">Result: findings {scanJob.result.findings ?? '?'} · status {String(scanJob.result.status ?? '')}</p>}
+              {scanJobMsg && <p className="muted small">{scanJobMsg}</p>}
+            </div>
+          )}
 
           {isolation && (
             <div className="subpanel" style={{ marginTop: 12 }}>
