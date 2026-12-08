@@ -335,10 +335,9 @@ def _sast_drafts(tenant_id: UUID, record: ProjectImport) -> list[FindingDraft]:
     return drafts
 
 
-def _scan_status(drafts: list[FindingDraft]) -> str:
-    if any(
-        draft.severity in {"critical", "high"} or draft.scanner == "gitleaks" for draft in drafts
-    ):
+def _scan_status(drafts: list[FindingDraft], *, block_severities: set[str] | None = None) -> str:
+    block = block_severities or {"critical", "high"}
+    if any(draft.severity in block or draft.scanner == "gitleaks" for draft in drafts):
         return "blocked"
     if drafts:
         return "warn"
@@ -417,6 +416,10 @@ async def scan_run(
     started = time.perf_counter()
     run = await get_run(session, tenant_id=tenant_id, run_id=run_id)
     record = await _latest_import(session, tenant_id=tenant_id, project_id=run.project_id)
+    policy = await get_policy(session, tenant_id=tenant_id)
+    scan_policy = policy.get("scan_policy") or {}
+    block_severities = {str(s).lower() for s in (scan_policy.get("block_severities") or ["critical","high"]) if str(s).lower() in SEVERITY_RANK}
+    allow_unavailable = bool(scan_policy.get("allow_unavailable", False))
 
     drafts: list[FindingDraft] = []
     scanner_outcomes = []
@@ -433,7 +436,9 @@ async def scan_run(
         except Exception:
             # Never fail the whole scan because an optional external scanner errored.
             scanner_outcomes = []
-    drafts = _dedupe_drafts(drafts)[:MAX_SCAN_FINDINGS]
+    max_findings = int(scan_policy.get("max_findings") or MAX_SCAN_FINDINGS)
+    max_findings = max(1, min(max_findings, MAX_SCAN_FINDINGS))
+    drafts = _dedupe_drafts(drafts)[:max_findings]
 
     # A rescan replaces the previous result for this run, so counts stay true.
     await session.execute(
@@ -466,8 +471,11 @@ async def scan_run(
     high = sum(1 for draft in drafts if draft.severity == "high")
     medium = sum(1 for draft in drafts if draft.severity == "medium")
     low = sum(1 for draft in drafts if draft.severity == "low")
-    status = _scan_status(drafts)
+    status = _scan_status(drafts, block_severities=block_severities)
     blocked = status == "blocked"
+    if not allow_unavailable:
+        # no-op: unavailable scanners are reported but do not fail by themselves
+        pass
     duration_ms = max(1, int((time.perf_counter() - started) * 1000))
 
     scan = Scan(
