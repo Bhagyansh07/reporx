@@ -21,15 +21,15 @@ export function OverviewView() {
       <Panel title="Project">
         <p><strong>{w.activeProject?.name || 'No project selected'}</strong></p>
         <p className="muted small">ID: {projectId || '?'}</p>
-        <p className="muted small">Imports: {(w.imports||[]).length} ? Runs: {(w.runs||[]).length}</p>
+        <p className="muted small">Imports: {(w.imports||[]).length} · Runs: {(w.runs||[]).length}</p>
         <p className="muted small" style={{marginTop:8}}>Use the Projects view to import a ZIP/GitHub repo, then run scans and review evidence.</p>
       </Panel>
       <Panel title="Codebase snapshot (static)">
         {intel ? <div className="muted small">
           <div><strong>Files:</strong> {map?.total_files ?? 0} (showing {map?.files?.length ?? 0})</div>
           <div><strong>Languages:</strong> {Object.keys(map?.languages||{}).join(', ') || 'unknown'}</div>
-          <div><strong>Routes:</strong> {(map?.routes||[]).length} ? <strong>Models:</strong> {(map?.models||[]).length}</div>
-          <div><strong>Graph:</strong> {intel.graph?.node_count||0} nodes ? {intel.graph?.edge_count||0} edges</div>
+          <div><strong>Routes:</strong> {(map?.routes||[]).length} · <strong>Models:</strong> {(map?.models||[]).length}</div>
+          <div><strong>Graph:</strong> {intel.graph?.node_count||0} nodes · {intel.graph?.edge_count||0} edges</div>
           <div style={{marginTop:8}}><Badge tone={intel.status==='indexed'?'good':'warn'}>{intel.status || 'unknown'}</Badge> <span className="muted">mode: {intel.mode}</span></div>
         </div> : <p className="muted">Select a project to load indexed codebase intelligence.</p>}
       </Panel>
@@ -85,11 +85,11 @@ export function ArchitectureView() {
     {data && <>
       <div className="grid2">
         <Panel title="Graph (real extracted)" actions={<input className="input" style={{maxWidth:260}} placeholder="Filter nodes/edges..." value={filter} onChange={e=>setFilter(e.target.value)} />}>
-          <div className="muted small">Nodes: {graph.nodes?.length||0} ? Edges: {graph.edges?.length||0} ? {(graph.edges||[]).filter((e:any)=>e.inferred).length} inferred (labeled)</div>
+          <div className="muted small">Nodes: {graph.nodes?.length||0} · Edges: {graph.edges?.length||0} · {(graph.edges||[]).filter((e:any)=>e.inferred).length} inferred (labeled)</div>
           <div className="graph-list">
             {nodes.slice(0,120).map((n:any)=> <button key={n.id} className="graph-node" style={{textAlign:'left', cursor:'pointer', width:'100%'}} onClick={()=>{ setSelected(n); setFileContent(null); if(n.file||n.path) void loadFile(n.file||n.path); }}>
-              <span className="mono">{String(n.kind||'node')}</span> ? {n.label}
-              <div className="muted small">{n.file||n.path||''}{n.line?`:${n.line}`:''}{n.framework?` ? ${n.framework}`:''}{n.inferred?' ? inferred':''}</div>
+              <span className="mono">{String(n.kind||'node')}</span> · {n.label}
+              <div className="muted small">{n.file||n.path||''}{n.line?`:${n.line}`:''}{n.framework?` · ${n.framework}`:''}{n.inferred?' ? inferred':''}</div>
             </button>)}
             {nodes.length===0 && <div className="muted small">No nodes match the filter.</div>}
           </div>
@@ -99,7 +99,7 @@ export function ArchitectureView() {
             <div><strong>{selected.label}</strong> <Badge tone={selected.inferred?'warn':'good'}>{selected.inferred?'inferred':'evidence'}</Badge></div>
             <div>Kind: <span className="mono">{selected.kind}</span></div>
             <div>File: <span className="mono">{selected.file||selected.path||'n/a'}</span>{selected.line?`:${selected.line}`:''}</div>
-            <div>Evidence: {selected.evidence || 'n/a'} ? Confidence: {selected.confidence || 'n/a'}</div>
+            <div>Evidence: {selected.evidence || 'n/a'} · Confidence: {selected.confidence || 'n/a'}</div>
           </div>}
           {fileContent?.content && <pre className="code-block" style={{marginTop:10, maxHeight:260}}>{String(fileContent.content).split('\n').slice(Math.max(0,(selected?.line||1)-20), (selected?.line||1)+40).join('\n')}</pre>}
           {fileContent?.error && <p className="muted" style={{marginTop:8}}>{fileContent.error}</p>}
@@ -139,10 +139,10 @@ export function HistoryView() {
     <ViewHead code="06" title="History & Reports" description="Real scan/run history from the database. Comparisons use stored per-scan snapshots when available." />
     <div className="grid2">
       <Panel title="Runs">
-        <ul className="list">{(w.runs||[]).slice(0,20).map((r:any)=><li key={r.id}><span className="mono">{String(r.id).slice(0,8)}</span> ? <Badge tone={r.status==='passed'?'good':r.status==='blocked'?'bad':'warn'}>{r.status}</Badge> <span className="muted">{formatDate(r.started_at)}</span></li>)}{(!w.runs||w.runs.length===0)&&<li className="muted">No runs yet.</li>}</ul>
+        <ul className="list">{(w.runs||[]).slice(0,20).map((r:any)=><li key={r.id}><span className="mono">{String(r.id).slice(0,8)}</span> · <Badge tone={r.status==='passed'?'good':r.status==='blocked'?'bad':'warn'}>{r.status}</Badge> <span className="muted">{formatDate(r.started_at)}</span></li>)}{(!w.runs||w.runs.length===0)&&<li className="muted">No runs yet.</li>}</ul>
       </Panel>
       <Panel title="Scan history (active run)">
-        <ul className="list">{scans.map((s:any)=><li key={s.id}><span className="mono">{String(s.id).slice(0,8)}</span> ? {s.scope} ? <StatusDot tone={s.status==='passed'?'good':s.status==='blocked'?'bad':'warn'} /> {s.status} ? {s.critical}C/{s.high}H/{s.medium}M/{s.low}L ? {formatDate(s.created_at)}</li>)}{scans.length===0&&<li className="muted">No scans yet. Run a scan from Security &amp; Quality.</li>}</ul>
+        <ul className="list">{scans.map((s:any)=><li key={s.id}><span className="mono">{String(s.id).slice(0,8)}</span> ? {s.scope} · <StatusDot tone={s.status==='passed'?'good':s.status==='blocked'?'bad':'warn'} /> {s.status} ? {s.critical}C/{s.high}H/{s.medium}M/{s.low}L ? {formatDate(s.created_at)}</li>)}{scans.length===0&&<li className="muted">No scans yet. Run a scan from Security &amp; Quality.</li>}</ul>
       </Panel>
     </div>
     <Panel title="Baseline comparison (latest two scans)">
