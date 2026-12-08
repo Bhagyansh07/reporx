@@ -8,11 +8,14 @@ WORKDIR /app
 
 # curl is only for the container healthcheck.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
+    && pip install --no-cache-dir --upgrade -r requirements.txt \
+    && pip install --no-cache-dir --upgrade 'urllib3>=2.8.0' 'msgpack>=1.1.2'
 
 COPY . .
 RUN chmod +x docker-entrypoint.sh \
