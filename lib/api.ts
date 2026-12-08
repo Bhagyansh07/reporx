@@ -391,6 +391,12 @@ export const api = {
   getScanHistory(token: string, runId: string): Promise<any[]> {
     return request(`/runs/${runId}/security/scans`, { token }).then(asJson<any[]>);
   },
+  githubStatus(): Promise<any> {
+    return request('/integrations/github/status').then(asJson<any>);
+  },
+  analyzeGithubPr(token: string, body: { repo_url: string; pr_number: number }): Promise<any> {
+    return request('/integrations/github/pr/analyze', { token, method: 'POST', body }).then(asJson<any>);
+  },
 
   imports(token: string, projectId: string): Promise<ImportRecord[]> {
     return request(`/projects/${projectId}/imports`, { token }).then(

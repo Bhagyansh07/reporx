@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     groq_api_key: str | None = None
     openrouter_api_key: str | None = None
     github_token: str | None = None
+    github_webhook_secret: str | None = None
+    github_app_id: str | None = None
+    github_app_private_key: str | None = None
     resend_api_key: str | None = None
     vercel_token: str | None = None
     ollama_base_url: str = "http://localhost:11434"

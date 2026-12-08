@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useWorkspace } from '../lib/workspace';
 import { api } from '../lib/api';
-import { Badge, Panel, StatusDot, ViewHead, formatDate } from './ui';
+import { Badge, Button, Panel, StatusDot, ViewHead, formatDate } from './ui';
 
 function useTokenProject() {
   const w = useWorkspace() as any;
@@ -159,8 +159,21 @@ export function RuntimeView() {
 }
 
 export function IntegrationsView() {
-  const { w } = useTokenProject();
+  const { token, w } = useTokenProject();
   const meta = w.meta;
+  const [repoUrl, setRepoUrl] = useState('https://github.com/owner/repo');
+  const [prNumber, setPrNumber] = useState('1');
+  const [gh, setGh] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { api.githubStatus().then(setGh).catch(()=>{}); }, []);
+  const runPr = async () => {
+    if (!token) { setErr('Sign in/demo token required.'); return; }
+    setBusy(true); setErr(null);
+    try { setGh(await api.analyzeGithubPr(token, { repo_url: repoUrl, pr_number: Number(prNumber) })); }
+    catch(e:any){ setErr(String(e?.message||e)); }
+    finally { setBusy(false); }
+  };
   return <div className="view">
     <ViewHead code="07" title="Integrations" description="Real integration status from server config. Missing credentials are shown as unavailable/not configured." />
     <div className="grid2">
@@ -169,7 +182,7 @@ export function IntegrationsView() {
           <li>Auth: <Badge tone={meta?.features?.auth?'good':'warn'}>{meta?.features?.auth ? (meta?.auth?.provider || 'configured') : 'demo / not configured'}</Badge></li>
           <li>Database: <Badge tone={meta?.features?.database?'good':'warn'}>{meta?.features?.database?'configured':'not configured'}</Badge></li>
           <li>LLM: <Badge tone={meta?.llm?.live?'good':'warn'}>{meta?.llm?.live ? `live (${meta.llm.mode})` : 'not configured / fallback'}</Badge></li>
-          <li>GitHub: <Badge tone={(meta?.providers as any)?.github?'good':'muted'}>{(meta?.providers as any)?.github?'configured':'not configured'}</Badge></li>
+          <li>GitHub: <Badge tone={(meta?.providers as any)?.github || gh?.configured ?'good':'muted'}>{((meta?.providers as any)?.github || gh?.configured)?'configured':'not configured'}</Badge></li>
           <li>Sentry: <Badge tone={meta?.features?.sentry?'good':'muted'}>{meta?.features?.sentry?'configured':'not configured'}</Badge></li>
           <li>Queue/Redis: <Badge tone={meta?.features?.queue?'good':'muted'}>{meta?.features?.queue?'configured':'not configured'}</Badge></li>
           <li>Object storage (R2): <Badge tone={meta?.features?.r2?'good':'muted'}>{meta?.features?.r2?'configured':'not configured'}</Badge></li>
@@ -179,13 +192,21 @@ export function IntegrationsView() {
       <Panel title="What works now / what needs keys">
         <ul className="list">
           <li><strong>Works now:</strong> demo auth, project import, real local scan rules, findings lifecycle, reports, static intelligence graph, guided-fix plan, isolated-copy apply.</li>
-          <li><strong>Needs env/keys:</strong> Supabase hosted auth, real LLM review, GitHub PR/Merge Guard, deployed URL/CORS, Sentry/queue/storage.</li>
+          <li><strong>Needs env/keys:</strong> Supabase hosted auth, real LLM review, GitHub PR/Merge Guard API token, deployed URL/CORS, Sentry/queue/storage.</li>
           <li><strong>Safety:</strong> secrets/keys are never printed; set them in Render/Supabase env settings.</li>
         </ul>
       </Panel>
     </div>
-    <Panel title="Merge Guard / PR analysis">
-      <p className="muted">Merge Guard / PR analysis requires configured GitHub credentials and webhook/app setup. The UI shows real status only; no fake PR checks are displayed.</p>
+    <Panel title="GitHub PR analysis / Merge Guard">
+      <p className="muted small">Runs real GitHub API PR fetch + deterministic diff analysis when <code>GITHUB_TOKEN</code> is configured. No fake PR checks.</p>
+      <div style={{display:'grid', gap:10, gridTemplateColumns:'1fr 160px auto', alignItems:'end'}}>
+        <label className="field"><span className="field-label">Repository URL</span><input className="input" value={repoUrl} onChange={e=>setRepoUrl(e.target.value)} /></label>
+        <label className="field"><span className="field-label">PR number</span><input className="input" value={prNumber} onChange={e=>setPrNumber(e.target.value)} /></label>
+        <Button size="sm" variant="primary" onClick={()=>void runPr()} loading={busy}>Analyze PR</Button>
+      </div>
+      {err && <p className="muted" style={{color:'#c4513d', marginTop:10}}>{err}</p>}
+      {gh && <pre className="code-block" style={{marginTop:12}}>{JSON.stringify(gh, null, 2)}</pre>}
+      <p className="muted small" style={{marginTop:10}}>Check-run posting/webhook merge blocking requires GitHub App/check-run permissions (not auto-claimed). Webhook endpoint exists: <code>/api/integrations/github/webhook</code>.</p>
     </Panel>
   </div>;
 }
