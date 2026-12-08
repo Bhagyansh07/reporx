@@ -1,0 +1,5 @@
+﻿# Base image python:3.13-slim ships ensurepip-bundled setuptools 70.3.0 wheel in a lower layer.
+# Runtime setuptools is upgraded to a patched version (>=78.1.1) in backend/Dockerfile; the bundled
+# ensurepip artifact is removed in-image build, but may remain in a base layer visible to image scanners.
+# Tracked for removal when upstream base image updates. Do not ignore other setuptools CVEs.
+CVE-2025-47273
