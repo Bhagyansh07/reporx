@@ -105,6 +105,8 @@ interface WorkspaceActions {
   tamperAudit: (restore: boolean) => Promise<void>;
   loadFindings: () => Promise<void>;
   runScan: () => Promise<void>;
+  updateFindingStatus: (id: string, status: string, reason?: string) => Promise<void>;
+  guidedFix: (id: string) => Promise<any>;
   loadProviders: () => Promise<void>;
   loadApis: () => Promise<void>;
   loadUsage: () => Promise<void>;
@@ -768,6 +770,26 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, [fail, patch, state.activeRunId, state.token]);
 
+  const updateFindingStatus = useCallback(async (id: string, status: string, reason?: string) => {
+    const token = state.token;
+    const runId = state.activeRunId;
+    if (!token || !runId) return;
+    try {
+      await api.updateFindingStatus(token, id, { status, reason });
+      patch({ findings: await api.findings(token, runId), notice: { kind: 'ok', text: `Finding marked ${status}.` } });
+    } catch (error) { fail(error); }
+  }, [fail, patch, state.activeRunId, state.token]);
+
+  const guidedFix = useCallback(async (id: string) => {
+    const token = state.token;
+    if (!token) return null;
+    try {
+      const plan = await api.guidedFix(token, id);
+      patch({ notice: { kind: 'info', text: plan.message || 'Guided fix plan generated (no code changed).' } });
+      return plan;
+    } catch (error) { fail(error); return null; }
+  }, [fail, patch, state.token]);
+
   const runScan = useCallback(async () => {
     const token = state.token;
     const runId = state.activeRunId;
@@ -1062,6 +1084,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     verifyAudit,
     tamperAudit,
     loadFindings,
+    updateFindingStatus,
+    guidedFix,
     runScan,
     loadProviders,
     loadApis,

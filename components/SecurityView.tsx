@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useWorkspace } from '../lib/workspace';
 import {
   Badge,
@@ -29,8 +29,11 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
     runRls,
     runScan,
     loadFindings,
+    updateFindingStatus,
+    guidedFix,
   } = useWorkspace();
 
+  const [fixPlan, setFixPlan] = useState<any>(null);
   const counts = useMemo(() => {
     const base: Record<string, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
     for (const finding of findings) base[finding.severity] = (base[finding.severity] ?? 0) + 1;
@@ -205,7 +208,8 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
                   <th>Level</th>
                   <th>Issue</th>
                   <th>Where</th>
-                  <th>Found</th>
+                  <th>Status</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -219,7 +223,12 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
                       </div>
                     </td>
                     <td className="mono dim">{finding.file ?? finding.scanner ?? 'app'}</td>
-                    <td className="mono dim">{formatDate(finding.created_at)}</td>
+                    <td><Badge tone={finding.status==='resolved'?'good':finding.status==='false_positive'?'muted':'warn'}>{finding.status || 'open'}</Badge></td>
+                    <td className="actions">
+                      <Button size="sm" variant="subtle" onClick={() => void updateFindingStatus(finding.id, finding.status==='resolved'?'open':'resolved')}>{finding.status==='resolved'?'Reopen':'Resolve'}</Button>
+                      <Button size="sm" variant="ghost" onClick={() => void updateFindingStatus(finding.id, 'false_positive')}>False positive</Button>
+                      <Button size="sm" variant="ghost" onClick={async () => { const p = await guidedFix(finding.id); if (p) setFixPlan(p); }}>Guided fix plan</Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -231,8 +240,9 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
 
 
 
-      <Panel title="Scan comparison / runtime traces (honest)">
-        <p className="muted small">Comparison endpoint: <code>/api/runs/:id/security/compare</code> (stored scan history). Traces: <code>GET/POST /api/runs/:id/traces</code> (only real ingested OTEL-like spans; no simulated runtime data).</p>
+      <Panel title="Guided Fix (review only) / runtime traces">
+        <p className="muted small">Guided Fix generates a reviewable plan only. No code is auto-applied, no tests/rescan are claimed unless actually run. Comparison: <code>/api/runs/:id/security/compare</code>. Traces: <code>GET/POST /api/runs/:id/traces</code> (real ingested spans only).</p>
+        {fixPlan && <pre className="code-block" style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(fixPlan, null, 2)}</pre>}
       </Panel>
     </div>
   );
