@@ -31,11 +31,16 @@ def _headers() -> dict[str, str]:
 
 
 def parse_repo(url: str) -> tuple[str, str]:
-    m = re.search(r"github\.com[:/]+([^/]+)/([^/#?]+)", url or "")
+    raw = (url or "").strip()
+    m = re.search(r"^https?://github\.com/([^/\s]+)/([^/\s#?]+?)(?:\.git)?/?$", raw)
     if not m:
-        raise ValueError("Invalid GitHub repository URL")
+        m = re.search(r"^git@github\.com:([^/\s]+)/([^/\s#?]+?)(?:\.git)?$", raw)
+    if not m:
+        raise ValueError("Invalid GitHub repository URL. Only https://github.com/<owner>/<repo> is supported.")
     owner = m.group(1)
     repo = m.group(2).removesuffix(".git")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", owner) or not re.fullmatch(r"[A-Za-z0-9_.-]+", repo):
+        raise ValueError("Invalid GitHub repository owner/name.")
     return owner, repo
 
 
@@ -168,3 +173,39 @@ async def create_check_run(*, repo_url: str, head_sha: str, name: str = "RepoRx 
         except Exception as e:
             return {"configured": True, "status": "error", "message": str(e)[:300], "note": "Token may lack checks:write permission or repo access."}
 
+
+
+async def create_fix_branch_and_pr(*, repo_url: str, base_branch: str, new_branch: str, file_path: str, file_content: str, commit_message: str, pr_title: str, pr_body: str) -> dict[str, Any]:
+    # Best-effort GitHub Contents API + PR creation. Requires token with repo contents/pull permissions.
+    if not configured():
+        return {"configured": False, "status": "not_configured", "message": "GITHUB_TOKEN not configured. Cannot create branch/PR."}
+    owner, repo = parse_repo(repo_url)
+    async with httpx.AsyncClient(follow_redirects=True) as client:
+        try:
+            base = await get_json(client, f"/repos/{owner}/{repo}/git/ref/heads/{base_branch}")
+            sha = (((base or {}).get("object") or {}).get("sha"))
+            if not sha:
+                return {"configured": True, "status": "error", "message": "Could not resolve base branch SHA."}
+            ref_payload = {"ref": f"refs/heads/{new_branch}", "sha": sha}
+            r = await client.post(f"{API}/repos/{owner}/{repo}/git/refs", headers=_headers(), json=ref_payload, timeout=30)
+            if r.status_code >= 400:
+                return {"configured": True, "status": "error", "message": f"Branch create failed: {r.status_code} {r.text[:200]}"}
+            existing_sha = None
+            gf = await client.get(f"{API}/repos/{owner}/{repo}/contents/{file_path.lstrip('/')}", headers=_headers(), params={"ref": new_branch}, timeout=30)
+            if gf.status_code == 200:
+                existing_sha = (gf.json() or {}).get('sha')
+            import base64
+            put_payload = {"message": commit_message, "content": base64.b64encode(file_content.encode('utf-8')).decode('ascii'), "branch": new_branch}
+            if existing_sha:
+                put_payload["sha"] = existing_sha
+            prc = await client.put(f"{API}/repos/{owner}/{repo}/contents/{file_path.lstrip('/')}", headers=_headers(), json=put_payload, timeout=30)
+            if prc.status_code >= 400:
+                return {"configured": True, "status": "error", "message": f"File commit failed: {prc.status_code} {prc.text[:200]}", "branch": new_branch}
+            pr_payload = {"title": pr_title, "head": new_branch, "base": base_branch, "body": pr_body[:60000]}
+            prr = await client.post(f"{API}/repos/{owner}/{repo}/pulls", headers=_headers(), json=pr_payload, timeout=30)
+            if prr.status_code >= 400:
+                return {"configured": True, "status": "error", "message": f"PR create failed: {prr.status_code} {prr.text[:200]}", "branch": new_branch}
+            pr = prr.json()
+            return {"configured": True, "status": "created", "branch": new_branch, "pr_number": pr.get('number'), "pr_url": pr.get('html_url')}
+        except Exception as e:
+            return {"configured": True, "status": "error", "message": str(e)[:300]}

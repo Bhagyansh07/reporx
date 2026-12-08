@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, BackgroundTasks, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +51,7 @@ from app.services.security import (
     scan_run,
     update_policy,
 )
+from app.services import jobs as jobs_service
 
 router = APIRouter()
 
@@ -111,6 +112,91 @@ async def scan(
     )
 
 
+@router.post("/runs/{run_id}/security/scan-jobs", status_code=202)
+async def create_scan_job(
+    run_id: UUID,
+    payload: ScanIn,
+    background: BackgroundTasks,
+    session: DbSession,
+    principal: EditorPrincipal,
+):
+    # Async scan job (best-effort, in-process). Not durable across restarts.
+    _require_db(session)
+    from app.db.session import get_session_factory
+    job = await jobs_service.create_job(tenant_id=principal.tenant_id, kind='security_scan', run_id=run_id)
+
+    async def _run():
+        factory = get_session_factory()
+        async with factory() as db:
+            scan_record, findings, blocked, scanners = await scan_run(db, tenant_id=principal.tenant_id, run_id=run_id, scope=payload.normalized_scope)
+            counts = finding_counts(findings)
+            await db.commit()
+            return {
+                'scan_id': str(scan_record.id),
+                'run_id': str(run_id),
+                'scope': scan_record.scope,
+                'status': scan_record.status,
+                'findings': len(findings),
+                'counts': counts,
+                'blocked': blocked,
+                'scanners': scanners,
+                'simulated': not any(s.get('real') and s.get('status') == 'ran' for s in scanners),
+            }
+
+    async def _runner():
+        await jobs_service.run_job(job.id, _run)
+
+    background.add_task(_runner)
+    return jobs_service.to_dict(job)
+
+
+@router.get('/security/scan-jobs/{job_id}')
+async def get_scan_job(job_id: UUID, session: DbSession, principal: ViewerPrincipal):
+    _require_db(session)
+    job = await jobs_service.get_job(job_id, tenant_id=principal.tenant_id)
+    if job is None:
+        raise ApiError('NOT_FOUND', 'Scan job not found.', 404)
+    return jobs_service.to_dict(job)
+
+
+@router.post('/security/scan-jobs/{job_id}/cancel')
+async def cancel_scan_job(job_id: UUID, session: DbSession, principal: EditorPrincipal):
+    _require_db(session)
+    job = await jobs_service.request_cancel(job_id, tenant_id=principal.tenant_id)
+    if job is None:
+        raise ApiError('NOT_FOUND', 'Scan job not found.', 404)
+    return jobs_service.to_dict(job)
+
+
+@router.post('/security/scan-jobs/{job_id}/retry', status_code=202)
+async def retry_scan_job(job_id: UUID, background: BackgroundTasks, session: DbSession, principal: EditorPrincipal):
+    _require_db(session)
+    old = await jobs_service.get_job(job_id, tenant_id=principal.tenant_id)
+    if old is None:
+        raise ApiError('NOT_FOUND', 'Scan job not found.', 404)
+    if old.status not in ('failed', 'cancelled', 'completed'):
+        raise ApiError('CONFLICT', f'Job is {old.status}; cannot retry now.', 409)
+    from app.db.session import get_session_factory
+    new_job = await jobs_service.create_job(tenant_id=principal.tenant_id, kind=old.kind, run_id=old.run_id)
+
+    async def _run():
+        factory = get_session_factory()
+        async with factory() as db:
+            run_id = old.run_id
+            if run_id is None:
+                raise RuntimeError('Original job has no run_id')
+            scan_record, findings, blocked, scanners = await scan_run(db, tenant_id=principal.tenant_id, run_id=run_id, scope='workspace')
+            counts = finding_counts(findings)
+            await db.commit()
+            return {'scan_id': str(scan_record.id), 'run_id': str(run_id), 'status': scan_record.status, 'findings': len(findings), 'counts': counts, 'blocked': blocked, 'scanners': scanners}
+
+    async def _runner():
+        await jobs_service.run_job(new_job.id, _run)
+
+    background.add_task(_runner)
+    return jobs_service.to_dict(new_job)
+
+
 
 
 @router.get("/runs/{run_id}/report")
@@ -118,15 +204,16 @@ async def export_report(
     run_id: UUID,
     session: DbSession,
     principal: ViewerPrincipal,
-    format: Annotated[Literal["html", "json"], Query()] = "html",
+    format: Annotated[Literal["html", "json", "pdf"], Query()] = "html",
 ):
-    """Evidence-based report export (HTML/JSON). PDF can be added when reportlab is configured."""
+    """Evidence-based report export (HTML/JSON/PDF when reportlab is installed)."""
     db = _require_db(session)
     findings = await list_findings(db, tenant_id=principal.tenant_id, run_id=run_id)
     items = [_finding_out(f).model_dump(mode="json") for f in findings]
     counts = finding_counts(findings)
+    payload = {"run_id": str(run_id), "counts": counts, "findings": items, "simulated": False}
     if format == "json":
-        return {"run_id": str(run_id), "counts": counts, "findings": items, "simulated": True}
+        return payload
     # simple honest HTML
     rows = "".join(
         f"<tr><td>{f['severity']}</td><td>{f['scanner']}</td><td>{f['rule']}</td><td>{(f.get('file') or '')}</td><td>{(f.get('line') or '')}</td><td>{f['message']}</td></tr>"
@@ -137,6 +224,27 @@ async def export_report(
     <body><h1>RepoRx Security Report</h1><p class='muted'>Run: {run_id}. Evidence-based export. Demo/local-rule scans may be labeled simulated; missing scanners are reported as not run.</p>
     <p><strong>Findings:</strong> {len(items)} (critical {counts['critical']}, high {counts['high']}, medium {counts['medium']}, low {counts['low']}, info {counts['info']})</p>
     <table><thead><tr><th>Severity</th><th>Scanner</th><th>Rule</th><th>File</th><th>Line</th><th>Message</th></tr></thead><tbody>{rows}</tbody></table></body></html>"""
+    if format == "pdf":
+        try:
+            from io import BytesIO
+            from reportlab.lib.pagesizes import letter
+            from reportlab.pdfgen import canvas
+            from fastapi.responses import Response
+            buf = BytesIO()
+            c = canvas.Canvas(buf, pagesize=letter)
+            y = 750
+            c.setFont('Helvetica-Bold', 14); c.drawString(40, y, f"RepoRx Security Report {run_id}"); y -= 24
+            c.setFont('Helvetica', 10); c.drawString(40, y, f"Findings: {len(items)} critical={counts['critical']} high={counts['high']} medium={counts['medium']} low={counts['low']} info={counts['info']}"); y -= 18
+            for f in items[:120]:
+                line = f"- [{f['severity']}] {f['rule']} {(f.get('file') or '')}:{(f.get('line') or '')} {f['message']}"[:120]
+                c.drawString(40, y, line); y -= 14
+                if y < 60:
+                    c.showPage(); y = 750; c.setFont('Helvetica', 10)
+            c.save()
+            return Response(content=buf.getvalue(), media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="reporx-report-{run_id}.pdf"'})
+        except Exception as e:
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=503, content={'error': {'code': 'PDF_UNAVAILABLE', 'message': f'PDF export unavailable: {str(e)[:180]}. Use HTML/JSON export.', 'details': {}}})
     from fastapi.responses import HTMLResponse
     return HTMLResponse(content=html)
 @router.get("/runs/{run_id}/security/findings/export")

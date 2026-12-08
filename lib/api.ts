@@ -397,11 +397,26 @@ export const api = {
   getScanHistory(token: string, runId: string): Promise<any[]> {
     return request(`/runs/${runId}/security/scans`, { token }).then(asJson<any[]>);
   },
+  startScanJob(token: string, runId: string, scope = 'workspace'): Promise<any> {
+    return request(`/runs/${runId}/security/scan-jobs`, { method: 'POST', token, body: { scope } }).then(asJson<any>);
+  },
+  getScanJob(token: string, jobId: string): Promise<any> {
+    return request(`/security/scan-jobs/${jobId}`, { token }).then(asJson<any>);
+  },
+  cancelScanJob(token: string, jobId: string): Promise<any> {
+    return request(`/security/scan-jobs/${jobId}/cancel`, { method: 'POST', token }).then(asJson<any>);
+  },
+  retryScanJob(token: string, jobId: string): Promise<any> {
+    return request(`/security/scan-jobs/${jobId}/retry`, { method: 'POST', token }).then(asJson<any>);
+  },
   githubStatus(): Promise<any> {
     return request('/integrations/github/status').then(asJson<any>);
   },
   analyzeGithubPr(token: string, body: { repo_url: string; pr_number: number; post_check_run?: boolean }): Promise<any> {
     return request('/integrations/github/pr/analyze', { token, method: 'POST', body }).then(asJson<any>);
+  },
+  createGithubFixPr(token: string, body: { repo_url: string; base_branch: string; new_branch: string; file_path: string; file_content: string; commit_message: string; pr_title: string; pr_body?: string }): Promise<any> {
+    return request('/integrations/github/fix-pr', { token, method: 'POST', body }).then(asJson<any>);
   },
 
   imports(token: string, projectId: string): Promise<ImportRecord[]> {

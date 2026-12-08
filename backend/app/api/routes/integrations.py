@@ -9,6 +9,7 @@ from app.services.github_integration import (
     analyze_pr_changes,
     configured as github_configured,
     create_check_run,
+    create_fix_branch_and_pr,
     fetch_pr,
     verify_webhook_signature,
 )
@@ -26,6 +27,17 @@ class PRAnalyzeIn(BaseModel):
     repo_url: str = Field(min_length=10, max_length=500)
     pr_number: int = Field(ge=1, le=1000000)
     post_check_run: bool = False
+
+
+class FixPrIn(BaseModel):
+    repo_url: str = Field(min_length=10, max_length=500)
+    base_branch: str = Field(min_length=1, max_length=200)
+    new_branch: str = Field(min_length=1, max_length=200)
+    file_path: str = Field(min_length=1, max_length=500)
+    file_content: str = Field(min_length=1)
+    commit_message: str = Field(min_length=1, max_length=300)
+    pr_title: str = Field(min_length=1, max_length=300)
+    pr_body: str = ''
 
 
 @router.get('/integrations/github/status')
@@ -68,6 +80,22 @@ async def github_pr_analyze(payload: PRAnalyzeIn, session: DbSession, principal:
             details = "\n".join([f"- [{f['severity']}] {f['file']}:{f.get('patch_line')} {f['rule']}: {f['message']}" for f in (analysis.get('findings') or [])[:50]]) or 'No findings.'
             result['check_run'] = await create_check_run(repo_url=payload.repo_url, head_sha=head_sha, conclusion=_check_conclusion(analysis), summary=summary, details=details)
     return result
+
+
+@router.post('/integrations/github/fix-pr')
+async def github_fix_pr(payload: FixPrIn, session: DbSession, principal: EditorPrincipal):
+    _require_db(session)
+    # Explicit, permission-gated action only. Never runs automatically.
+    return await create_fix_branch_and_pr(
+        repo_url=payload.repo_url,
+        base_branch=payload.base_branch,
+        new_branch=payload.new_branch,
+        file_path=payload.file_path,
+        file_content=payload.file_content,
+        commit_message=payload.commit_message,
+        pr_title=payload.pr_title,
+        pr_body=payload.pr_body,
+    )
 
 
 @router.post('/integrations/github/webhook')
