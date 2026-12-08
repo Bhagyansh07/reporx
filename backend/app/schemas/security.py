@@ -36,12 +36,14 @@ class FindingDetailOut(FindingOut):
 
 
 class ScanIn(BaseModel):
-    scope: Literal["changed", "full", "run"] = "full"
+    scope: Literal["changed", "full", "run", "workspace"] = "full"
 
     @property
     def normalized_scope(self) -> str:
-        # Backward compat: older clients sent "run".
-        return "full" if self.scope == "run" else self.scope
+        # Backward compat: older clients sent "run"/"workspace".
+        if self.scope in ("run", "workspace"):
+            return "full"
+        return self.scope
 
 
 class ScanOut(BaseModel):

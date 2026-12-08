@@ -121,7 +121,7 @@ export function ArchitectureView() {
       </div>
       <Panel title="Limitations / evidence">
         <ul className="list">{(data.limitations||[]).map((x:string,i:number)=><li key={i}>{x}</li>)}</ul>
-        <p className="muted small">Mode: {graph.mode || data.mode} ? Symbols: {data.index_meta?.symbols_indexed ?? (data.symbols||[]).length} ? Calls: {data.index_meta?.calls_indexed ?? (data.calls||[]).length} ? Call edges: {data.call_edges_count ?? 0}</p>
+        <p className="muted small">Mode: {graph.mode || data.mode} · Symbols: {data.index_meta?.symbols_indexed ?? (data.symbols||[]).length} · Calls: {data.index_meta?.calls_indexed ?? (data.calls||[]).length} · Call edges: {data.call_edges_count ?? 0}</p>
       </Panel>
     </>}
   </div>;
@@ -148,16 +148,21 @@ export function HistoryView() {
     <Panel title="Baseline comparison (latest two scans)">
       {cmp ? <div className="muted small">
         <div>Status: <Badge tone={cmp.status==='snapshot_diff'?'good':'warn'}>{cmp.status}</Badge></div>
-        <div>Baseline: <span className="mono">{String(cmp.baseline_scan_id||'').slice(0,8)}</span> ? Current: <span className="mono">{String(cmp.current_scan_id||'').slice(0,8)}</span></div>
-        <div style={{marginTop:6}}>New: {cmp.summary?.new ?? 0} ? Resolved: {cmp.summary?.resolved ?? 0} ? Recurring: {cmp.summary?.recurring ?? 0}</div>
+        <div>Baseline: <span className="mono">{String(cmp.baseline_scan_id||'').slice(0,8)}</span> · Current: <span className="mono">{String(cmp.current_scan_id||'').slice(0,8)}</span></div>
+        <div style={{marginTop:6}}>New: {cmp.summary?.new ?? 0} · Resolved: {cmp.summary?.resolved ?? 0} · Recurring: {cmp.summary?.recurring ?? 0}</div>
         {cmp.baseline && <div className="muted">Baseline: {cmp.baseline.critical}C/{cmp.baseline.high}H/{cmp.baseline.medium}M/{cmp.baseline.low}L</div>}
         {cmp.current && <div className="muted">Current: {cmp.current.critical}C/{cmp.current.high}H/{cmp.current.medium}M/{cmp.current.low}L</div>}
         {(cmp.limitations||[]).length>0 && <div style={{marginTop:8}}><strong>Limitations:</strong> {(cmp.limitations||[]).join(' ')}</div>}
       </div> : <p className="muted">Select a run with scans to compare.</p>}
     </Panel>
     <Panel title="Reports / exports">
-      <p className="muted small">JSON and SARIF exports, plus HTML/JSON/PDF run reports are available in the Security view for the active run. SBOM is available from the API when a project import exists.</p>
-      {projectId && token && <p className="muted small">SBOM endpoint: <span className="mono">/api/projects/{projectId}/sbom</span> (authenticated).</p>}
+      <p className="muted small">Exports are evidence-based. HTML/JSON/PDF report endpoints return real scan data; PDF requires reportlab on the server (otherwise API returns an honest 503).</p>
+      <div className="actions" style={{marginTop:10, flexWrap:'wrap'}}>
+        {w.activeRun?.id && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${w.activeRun.id}/report?format=html`} target="_blank" rel="noreferrer">Report HTML</a>}
+        {w.activeRun?.id && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${w.activeRun.id}/report?format=json`} target="_blank" rel="noreferrer">Report JSON</a>}
+        {w.activeRun?.id && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${w.activeRun.id}/security/findings/export?format=sarif`} target="_blank" rel="noreferrer">Findings SARIF</a>}
+        {projectId && token && <span className="muted small">SBOM: <span className="mono">/api/projects/{projectId}/sbom</span> (auth)</span>}
+      </div>
     </Panel>
   </div>;
 }
@@ -181,17 +186,17 @@ export function RuntimeView() {
     <div className="grid2">
       <Panel title="Ingested spans">
         {traces.length===0 ? <p className="muted">No traces ingested yet. POST real OTEL-like spans to <span className="mono">/api/runs/{'{run_id}'}/traces</span>.</p> :
-          <ul className="list">{traces.slice(0,60).map((t:any,i:number)=><li key={t.id||i} style={{marginBottom:8}}><span className="mono">{String(t.trace_id).slice(0,12)}</span> ? <span className="mono">{t.service}</span> ? {t.operation} ? {t.duration_ms}ms ? <Badge tone={String(t.status).toLowerCase()==='ok'?'good':'warn'}>{t.status}</Badge></li>)}</ul>}
+          <ul className="list">{traces.slice(0,60).map((t:any,i:number)=><li key={t.id||i} style={{marginBottom:8}}><span className="mono">{String(t.trace_id).slice(0,12)}</span> · <span className="mono">{t.service}</span> · {t.operation} · {t.duration_ms}ms · <Badge tone={String(t.status).toLowerCase()==='ok'?'good':'warn'}>{t.status}</Badge></li>)}</ul>}
         <p className="muted small" style={{marginTop:8}}>Spans shown: {Math.min(traces.length,60)} / {traces.length} (real ingested only).</p>
       </Panel>
       <Panel title="Runtime summary / correlation">
         {summary ? <div className="muted small">
-          <div>Traces: {summary.trace_count} ? Spans: {summary.total_spans} ? Errors: {summary.error_count}</div>
+          <div>Traces: {summary.trace_count} · Spans: {summary.total_spans} · Errors: {summary.error_count}</div>
           <div>Latency: avg {summary.latency_ms?.avg ?? 0}ms / max {summary.latency_ms?.max ?? 0}ms</div>
           <div style={{marginTop:8}}><strong>Services</strong></div>
-          <ul className="list">{(summary.services||[]).map((s:any)=><li key={s.name}><span className="mono">{s.name}</span> ? {s.span_count} spans</li>)}</ul>
+          <ul className="list">{(summary.services||[]).map((s:any)=><li key={s.name}><span className="mono">{s.name}</span> · {s.span_count} spans</li>)}</ul>
           <div style={{marginTop:8}}><strong>Top operations</strong></div>
-          <ul className="list">{(summary.top_operations||[]).slice(0,8).map((s:any)=><li key={s.name}><span className="mono">{s.name}</span> ? {s.count}</li>)}</ul>
+          <ul className="list">{(summary.top_operations||[]).slice(0,8).map((s:any)=><li key={s.name}><span className="mono">{s.name}</span> · {s.count}</li>)}</ul>
           {(summary.correlations?.files_seen_in_trace_attributes||[]).length>0 && <><div style={{marginTop:8}}><strong>Trace?file correlations (from span attrs)</strong></div><ul className="list">{summary.correlations.files_seen_in_trace_attributes.map((x:any)=><li key={x.file}><span className="mono">{x.file}</span> ({x.count})</li>)}</ul></>}
           {(summary.limitations||[]).length>0 && <p className="muted small" style={{marginTop:8}}>{summary.limitations.join(' ')}</p>}
         </div> : <p className="muted">No summary yet.</p>}
