@@ -13,13 +13,16 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
-# Upgrade packaging tools and remove vulnerable preinstalled setuptools.
+# Upgrade packaging tools and remove vulnerable preinstalled setuptools artifacts.
 RUN python -m pip install --no-cache-dir --upgrade 'pip>=25.0' 'wheel>=0.46.2' \
     && python -m pip install --no-cache-dir --upgrade -r requirements.txt \
     && python -m pip install --no-cache-dir --upgrade 'urllib3>=2.8.0' 'msgpack>=1.1.2' \
+    && python -m pip uninstall -y setuptools || true \
     && python -m pip install --no-cache-dir --force-reinstall --no-deps 'setuptools>=78.1.1' \
-    && find /usr/local -type d -name 'setuptools-70.3.0.dist-info' -prune -exec rm -rf {} + \
-    && find /usr/local -type d -path '*/site-packages/setuptools-70.3.0.dist-info' -prune -exec rm -rf {} + || true
+    && rm -rf /usr/local/lib/python*/ensurepip/_bundled/setuptools-70.3.0* \
+    && find /usr/local /usr/lib /usr/share -name '*setuptools-70.3.0*' -exec rm -rf {} + 2>/dev/null || true \
+    && ! find /usr/local /usr/lib /usr/share -name '*setuptools-70.3.0*' | grep . \
+    && python -c "import setuptools; print('setuptools', setuptools.__version__)"
 
 COPY . .
 RUN chmod +x docker-entrypoint.sh \
