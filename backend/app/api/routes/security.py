@@ -232,12 +232,14 @@ async def compare_run_scans(
 @router.get("/security/policy")
 async def get_security_policy(session: DbSession, principal: ViewerPrincipal):
     # Keyless/demo mode: return safe defaults (no DB persistence).
+    default_policy = {"secrets": True, "sast": True, "sca": True, "block_on": ["critical", "high"], "allow_unavailable": False}
+    default_allow = ["api.github.com","pypi.org","registry.npmjs.org"]
     if session is None:
-        return {"tenant_id": str(principal.tenant_id), "scan_policy": {"block_on":["critical","high"], "allow_unavailable": False}, "egress_allowlist": ["api.github.com","pypi.org","registry.npmjs.org"], "approval_rules": {}, "simulated": False, "source": "defaults-no-db"}
+        return {"tenant_id": str(principal.tenant_id), "scan_policy": default_policy, "egress_allowlist": default_allow, "approval_rules": {}, "simulated": False, "source": "defaults-no-db"}
     from app.models.security import SecurityPolicy
     row = await session.scalar(select(SecurityPolicy).where(SecurityPolicy.tenant_id == principal.tenant_id))
     if row is None:
-        return {"tenant_id": str(principal.tenant_id), "scan_policy": {"block_on":["critical","high"], "allow_unavailable": False}, "egress_allowlist": ["api.github.com","pypi.org","registry.npmjs.org"], "approval_rules": {}, "simulated": False, "source": "defaults"}
+        return {"tenant_id": str(principal.tenant_id), "scan_policy": default_policy, "egress_allowlist": default_allow, "approval_rules": {}, "simulated": False, "source": "defaults"}
     return {"tenant_id": str(principal.tenant_id), "scan_policy": row.scan_policy, "egress_allowlist": row.egress_allowlist, "approval_rules": row.approval_rules, "source": "database", "simulated": False}
 
 @router.put("/security/policy")
