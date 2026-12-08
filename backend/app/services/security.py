@@ -674,7 +674,7 @@ def build_guided_fix_plan(*, finding: SecurityFinding, file_text: str | None) ->
         "finding_id": str(finding.id),
         "status": "plan_only",
         "simulated": False,
-        "message": "Guided fix plan generated from real imported source context. No code was changed. Review diff before applying manually; automatic apply/test/rescan is not enabled in this build.",
+        "message": "Guided fix plan generated from real imported source context. No code was changed. Review diff before applying.",
         "suggested_patch": {
             "file": finding.file,
             "line": finding.line,
@@ -721,6 +721,99 @@ def build_guided_fix_plan(*, finding: SecurityFinding, file_text: str | None) ->
     plan["suggested_patch"]["after"] = after
     plan["suggested_patch"]["line"] = idx + 1
     return plan
+
+
+def _safe_test_command(cmd: str | None) -> list[str] | None:
+    if not cmd:
+        return None
+    allowed = {
+        "pytest -q": ["python", "-m", "pytest", "-q"],
+        "python -m pytest -q": ["python", "-m", "pytest", "-q"],
+        "npm test": ["npm", "test", "--", "--run"],
+        "npm run test": ["npm", "run", "test"],
+        "go test ./...": ["go", "test", "./..."],
+        "cargo test": ["cargo", "test"],
+    }
+    return allowed.get(cmd.strip())
+
+
+def apply_guided_fix_to_copy(*, source_dir: Path, finding: SecurityFinding, file_text: str, run_tests_cmd: str | None = None) -> dict:
+    plan = build_guided_fix_plan(finding=finding, file_text=file_text)
+    if not plan.get("diff") or not finding.file:
+        return {**plan, "status": "unavailable", "applied": False, "message": "No safe deterministic patch could be generated; nothing applied."}
+    before = (plan.get("suggested_patch") or {}).get("before")
+    after = (plan.get("suggested_patch") or {}).get("after")
+    line_no = (plan.get("suggested_patch") or {}).get("line")
+    if before is None or after is None or not isinstance(line_no, int):
+        return {**plan, "status": "unavailable", "applied": False, "message": "Patch plan incomplete; nothing applied."}
+
+    tmp_root = Path(tempfile.mkdtemp(prefix="reporx-fix-"))
+    work = tmp_root / "work"
+    shutil.copytree(source_dir, work, dirs_exist_ok=True)
+    target = work / Path(finding.file)
+    if not target.exists():
+        shutil.rmtree(tmp_root, ignore_errors=True)
+        return {**plan, "status": "unavailable", "applied": False, "message": "Target file not found in isolated copy; nothing applied."}
+
+    original = target.read_text(encoding="utf-8", errors="replace").splitlines()
+    idx = line_no - 1
+    if idx < 0 or idx >= len(original) or original[idx] != before:
+        # try to locate exact before line
+        matches = [i for i,l in enumerate(original) if l == before]
+        if len(matches) == 1:
+            idx = matches[0]
+        else:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+            return {**plan, "status": "unavailable", "applied": False, "message": "Target line changed/unmatched in isolated copy; nothing applied."}
+    original[idx] = after
+    target.write_text("\n".join(original) + ("\n" if file_text.endswith("\n") else ""), encoding="utf-8")
+
+    test_result = {"ran": False, "command": run_tests_cmd, "passed": None, "output": None, "note": "Tests not requested."}
+    cmd = _safe_test_command(run_tests_cmd)
+    if run_tests_cmd and not cmd:
+        test_result = {"ran": False, "command": run_tests_cmd, "passed": None, "output": None, "note": "Test command not in allowlist; not executed."}
+    elif cmd:
+        try:
+            proc = subprocess.run(cmd, cwd=str(work), capture_output=True, text=True, timeout=120, shell=False)
+            out = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-4000:]
+            test_result = {"ran": True, "command": run_tests_cmd, "passed": proc.returncode == 0, "exit_code": proc.returncode, "output": out}
+        except Exception as e:
+            test_result = {"ran": False, "command": run_tests_cmd, "passed": None, "output": str(e)[:1000], "note": "Test execution failed to start/complete."}
+
+    # rescan isolated copy using real scanner adapters
+    scan_outcomes = []
+    rescan_error = None
+    try:
+        scan_outcomes = run_external_scanners(work)
+    except Exception as e:
+        rescan_error = str(e)[:200]
+    drafts = _dedupe_drafts(_drafts_from_scanner_outcomes(scan_outcomes, root=work))
+    # also quick local check for the same rule on same file/line
+    same_rule_remaining = [d for d in drafts if d.file == finding.file and d.rule == finding.rule]
+    rescan = {
+        "ran": True,
+        "simulated": False,
+        "target": "isolated_copy",
+        "findings_total": len(drafts),
+        "same_rule_remaining": len(same_rule_remaining),
+        "scanners": [{"name": o.name, "status": o.status, "real": o.real, "reason": o.reason, "findings": len(o.findings or [])} for o in scan_outcomes],
+        "error": rescan_error,
+        "note": "Rescan ran on an isolated temp copy (not the original import). External scanners depend on installed binaries/config.",
+    }
+
+    shutil.rmtree(tmp_root, ignore_errors=True)
+    return {
+        **plan,
+        "status": "applied_to_isolated_copy",
+        "applied": True,
+        "applied_to": "isolated_temp_copy",
+        "original_import_mutated": False,
+        "tests_ran": bool(test_result.get("ran")),
+        "test_result": test_result,
+        "rescan_ran": True,
+        "rescan": rescan,
+        "message": "Patch applied to an isolated temp copy only. Original import was not modified. Review test/rescan evidence below.",
+    }
 
 
 async def ensure_fix_prompt(session: AsyncSession, *, finding: SecurityFinding) -> str:

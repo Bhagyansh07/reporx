@@ -228,6 +228,7 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
                       <Button size="sm" variant="subtle" onClick={() => void updateFindingStatus(finding.id, finding.status==='resolved'?'open':'resolved')}>{finding.status==='resolved'?'Reopen':'Resolve'}</Button>
                       <Button size="sm" variant="ghost" onClick={() => void updateFindingStatus(finding.id, 'false_positive')}>False positive</Button>
                       <Button size="sm" variant="ghost" onClick={async () => { const p = await guidedFix(finding.id); if (p) setFixPlan(p); }}>Guided fix plan</Button>
+                      <Button size="sm" variant="ghost" onClick={async () => { const p = await guidedFix(finding.id, { apply: true }); if (p) setFixPlan(p); }}>Apply in isolated copy</Button>
                     </td>
                   </tr>
                 ))}

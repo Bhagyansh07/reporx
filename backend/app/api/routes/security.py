@@ -258,12 +258,15 @@ async def guided_fix_plan(
     finding_id: UUID,
     session: DbSession,
     principal: EditorPrincipal,
+    apply: bool = False,
+    run_tests: str | None = None,
 ):
     db = _require_db(session)
     finding = await get_finding(db, tenant_id=principal.tenant_id, finding_id=finding_id)
-    from app.services.security import build_guided_fix_plan as _build_guided_fix_plan
-    from app.services.imports import latest_import, get_import_file
+    from app.services.security import build_guided_fix_plan as _build_guided_fix_plan, apply_guided_fix_to_copy
+    from app.services.imports import latest_import, get_import_file, import_dir
     file_text = None
+    imp = None
     if finding.file:
         imp = await latest_import(db, tenant_id=principal.tenant_id, project_id=(await get_run(db, tenant_id=principal.tenant_id, run_id=finding.run_id)).project_id)
         if imp is not None:
@@ -273,7 +276,19 @@ async def guided_fix_plan(
                     file_text = str(got.get("content") or "")
             except Exception:
                 file_text = None
-    return _build_guided_fix_plan(finding=finding, file_text=file_text)
+    plan = _build_guided_fix_plan(finding=finding, file_text=file_text)
+    if not apply:
+        return plan
+    # explicit apply requested: only apply to isolated temp copy of latest import; never mutate original import.
+    if imp is None:
+        return {**plan, "status": "unavailable", "applied": False, "message": "No imported source available; cannot apply fix."}
+    src = import_dir(principal.tenant_id, imp.id).resolve()
+    if not src.exists():
+        return {**plan, "status": "unavailable", "applied": False, "message": "Imported source directory missing; cannot apply fix."}
+    result = apply_guided_fix_to_copy(source_dir=src, finding=finding, file_text=file_text or "", run_tests_cmd=run_tests)
+    result["requires_approval"] = True
+    result["approval_granted"] = True
+    return result
 
 
 

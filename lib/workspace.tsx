@@ -106,7 +106,7 @@ interface WorkspaceActions {
   loadFindings: () => Promise<void>;
   runScan: () => Promise<void>;
   updateFindingStatus: (id: string, status: string, reason?: string) => Promise<void>;
-  guidedFix: (id: string) => Promise<any>;
+  guidedFix: (id: string, opts?: { apply?: boolean; run_tests?: string }) => Promise<any>;
   loadProviders: () => Promise<void>;
   loadApis: () => Promise<void>;
   loadUsage: () => Promise<void>;
