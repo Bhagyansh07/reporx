@@ -49,6 +49,27 @@ import type {
 } from './types';
 
 const CLIENT_KEY = 'reporx.client_id';
+const TOKEN_KEY = 'reporx.token';
+const ACTIVE_PROJECT_KEY = 'reporx.active_project_id';
+
+function readStorage(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
+  } catch {
+    // Storage may be blocked; continue without persistence.
+  }
+}
 
 export type WorkspaceMode = 'loading' | 'offline' | 'auth' | 'preview' | 'db';
 export type BusyKey = string | null;
@@ -404,19 +425,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
 
       const projects = await api.projects(token);
-      const firstId = projects[0]?.id ?? null;
-      patch({ projects, activeProjectId: firstId });
+      const storedProjectId = readStorage(ACTIVE_PROJECT_KEY);
+      const preferredId =
+        (storedProjectId && projects.some((p) => p.id === storedProjectId)
+          ? storedProjectId
+          : projects[0]?.id) ?? null;
+      patch({ projects, activeProjectId: preferredId });
+      if (preferredId) writeStorage(ACTIVE_PROJECT_KEY, preferredId);
 
-      if (firstId) {
+      if (preferredId) {
         const [spec, runs] = await Promise.all([
-          api.spec(token, firstId).catch(() => null),
-          api.runs(token, firstId).catch(() => [] as Run[]),
+          api.spec(token, preferredId).catch(() => null),
+          api.runs(token, preferredId).catch(() => [] as Run[]),
         ]);
         patch({ spec, runs });
         if (runs[0]) {
           await loadRun(token, runs[0].id).catch(() => null);
         }
-        await loadProjectIntelligenceBundle(token, firstId).catch(() => null);
+        await loadProjectIntelligenceBundle(token, preferredId).catch(() => null);
       }
 
       await Promise.allSettled([
@@ -443,8 +469,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const [meta, health] = await Promise.all([api.meta(), api.health()]);
       patch({ meta, health });
 
-      const stored =
-        typeof window !== 'undefined' ? window.localStorage.getItem('reporx.token') : null;
+      const stored = readStorage(TOKEN_KEY);
       if (stored) {
         try {
           const user = await api.me(stored);
@@ -453,7 +478,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           patch({ status: 'ready', mode: meta.features.database ? 'db' : 'preview' });
           return;
         } catch {
-          if (typeof window !== 'undefined') window.localStorage.removeItem('reporx.token');
+          writeStorage(TOKEN_KEY, null);
+          writeStorage(ACTIVE_PROJECT_KEY, null);
         }
       }
 
@@ -469,6 +495,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       } catch {
         // Keep token-signed identity if /auth/me falls back.
       }
+      writeStorage(TOKEN_KEY, demo.access_token);
       patch({ token: demo.access_token, user });
       await loadWorkspace(demo.access_token, meta);
       patch({
@@ -568,6 +595,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       try {
         const meta = state.meta ?? (await api.meta());
         const user = await api.me(token);
+        writeStorage(TOKEN_KEY, token);
         patch({ token, user, meta });
         await loadWorkspace(token, meta);
         patch({
@@ -584,6 +612,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(() => {
+    writeStorage(TOKEN_KEY, null);
+    writeStorage(ACTIVE_PROJECT_KEY, null);
     patch({
       ...initialState,
       status: 'ready',
@@ -594,11 +624,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [patch, state.health, state.meta]);
 
   const resetDemo = useCallback(() => {
-    try {
-      window.localStorage.removeItem(CLIENT_KEY);
-    } catch {
-      // Storage may be blocked; reload still re-mints client id.
-    }
+    writeStorage(CLIENT_KEY, null);
+    writeStorage(TOKEN_KEY, null);
+    writeStorage(ACTIVE_PROJECT_KEY, null);
     window.location.reload();
   }, []);
 
@@ -609,6 +637,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       patch({ busy: 'project:create' });
       try {
         const project = await api.createProject(token, name, template);
+        writeStorage(ACTIVE_PROJECT_KEY, project.id);
         patch({
           projects: [project, ...state.projects],
           activeProjectId: project.id,
@@ -649,9 +678,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         await api.deleteProject(token, projectId);
         const projects = state.projects.filter((item) => item.id !== projectId);
         const wasActive = state.activeProjectId === projectId;
+        const nextActive = wasActive ? (projects[0]?.id ?? null) : state.activeProjectId;
+        if (wasActive) writeStorage(ACTIVE_PROJECT_KEY, nextActive);
         patch({
           projects,
-          activeProjectId: wasActive ? (projects[0]?.id ?? null) : state.activeProjectId,
+          activeProjectId: nextActive,
           intelligence: wasActive ? null : state.intelligence,
           imports: wasActive ? [] : state.imports,
           importTree: wasActive ? [] : state.importTree,
@@ -683,6 +714,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const selectProject = useCallback(
     async (projectId: string) => {
       const token = state.token;
+      writeStorage(ACTIVE_PROJECT_KEY, projectId);
       patch({
         activeProjectId: projectId,
         imports: [],
@@ -801,6 +833,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             'web-app',
           );
           targetProjectId = project.id;
+          writeStorage(ACTIVE_PROJECT_KEY, project.id);
           patch({
             projects: [project, ...state.projects],
             activeProjectId: project.id,
