@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -47,11 +47,27 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
 
   const [newProjectName, setNewProjectName] = useState('');
   const [showNewProject, setShowNewProject] = useState(false);
+  const autoOpenedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!analysisState?.active || !analysisState.completed || analysisState.error) return;
+    const nodeCount = intelligence?.graph?.nodes?.length ?? 0;
+    if (nodeCount <= 0) return;
+    const key = `${analysisState.sourceLabel}:${nodeCount}:${analysisState.fileCount}`;
+    if (autoOpenedRef.current === key) return;
+    autoOpenedRef.current = key;
+    const id = window.setTimeout(() => {
+      dismissAnalysis();
+      onNavigate('architecture');
+    }, 900);
+    return () => window.clearTimeout(id);
+  }, [analysisState, dismissAnalysis, intelligence?.graph?.nodes?.length, onNavigate]);
 
   if (analysisState?.active) {
     return (
       <AnalysisProgressView
         state={analysisState}
+        hasGraph={(intelligence?.graph?.nodes?.length ?? 0) > 0}
         onOpenMap={() => {
           dismissAnalysis();
           onNavigate('architecture');

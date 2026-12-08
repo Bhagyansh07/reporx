@@ -16,10 +16,12 @@ import { Badge, Button } from '../ui';
 
 export function AnalysisProgressView({
   state,
+  hasGraph = false,
   onOpenMap,
   onDismiss,
 }: {
   state: AnalysisWorkflowState;
+  hasGraph?: boolean;
   onOpenMap: () => void;
   onDismiss: () => void;
 }) {
@@ -43,11 +45,13 @@ export function AnalysisProgressView({
                   {state.error
                     ? 'Analysis stopped'
                     : state.completed
-                      ? 'Architecture map ready'
+                      ? hasGraph
+                        ? 'Architecture map ready'
+                        : 'Import indexed (no graph nodes)'
                       : 'Analyzing repository...'}
                 </h2>
-                <Badge tone={state.error ? 'bad' : state.completed ? 'good' : 'warn'}>
-                  {state.error ? 'failed' : state.completed ? 'indexed' : 'running'}
+                <Badge tone={state.error ? 'bad' : state.completed ? (hasGraph ? 'good' : 'warn') : 'warn'}>
+                  {state.error ? 'failed' : state.completed ? (hasGraph ? 'indexed' : 'no-graph') : 'running'}
                 </Badge>
               </div>
               <p className="mt-0.5 font-mono text-xs text-[var(--text-muted)]">
@@ -57,12 +61,15 @@ export function AnalysisProgressView({
           </div>
 
           <div className="flex items-center gap-2">
-            {state.completed && (
+            {state.completed && hasGraph && (
               <Button variant="primary" onClick={onOpenMap}>
                 <Network className="h-4 w-4" />
                 <span>Open System Map</span>
                 <ArrowRight className="h-4 w-4" />
               </Button>
+            )}
+            {state.completed && !hasGraph && (
+              <Badge tone="warn">No graph nodes to display</Badge>
             )}
             <Button variant="ghost" size="sm" onClick={onDismiss}>
               {state.completed ? 'Back to Import' : 'Dismiss'}

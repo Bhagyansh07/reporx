@@ -134,11 +134,11 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
           </p>
         </div>
 
-        <Badge tone={meta?.llm?.live ? 'good' : 'warn'}>
+        <Badge tone={meta?.llm?.live ? 'info' : 'warn'}>
           <Cpu className="h-3 w-3" />
           {meta?.llm?.live
-            ? `Live LLM (${meta.llm.mode})`
-            : 'Deterministic fallback (no LLM key configured)'}
+            ? `Provider configured (${meta.llm.mode})`
+            : 'No live LLM provider configured'}
         </Badge>
       </div>
 
@@ -261,8 +261,8 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
                   </span>
                   <Badge tone={result.simulated ? 'warn' : 'good'}>
                     {result.simulated
-                      ? 'Fallback / Template (simulated)'
-                      : `Live · ${result.provider ?? result.mode ?? 'LLM'}`}
+                      ? 'Fallback result (no live model call)'
+                      : `Live response � ${result.provider ?? result.mode ?? 'LLM'}`}
                   </Badge>
                 </div>
                 <span className="font-mono text-xs text-[var(--text-muted)]">
