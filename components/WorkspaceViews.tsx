@@ -252,6 +252,14 @@ export function IntegrationsView() {
         Attempt to post GitHub Check Run (requires token with checks:write; reports honest error if not permitted)
       </label>
       {err && <p className="muted" style={{color:'#c4513d', marginTop:10}}>{err}</p>}
+      {gh?.analysis?.merge_guard && <div style={{marginTop:12}}>
+        <Badge tone={gh.analysis.merge_guard.recommendation==='block'?'bad': gh.analysis.merge_guard.recommendation==='review'?'warn':'good'}>
+          Merge guard: {gh.analysis.merge_guard.recommendation}
+        </Badge>
+        <p className="muted small" style={{marginTop:8}}>{gh.analysis.merge_guard.reason}</p>
+        <p className="muted small">Findings: {gh.analysis?.summary?.total ?? 0} (critical {gh.analysis?.summary?.critical ?? 0}, high {gh.analysis?.summary?.high ?? 0}, medium {gh.analysis?.summary?.medium ?? 0}, low {gh.analysis?.summary?.low ?? 0})</p>
+        {gh.check_run && <p className="muted small">Check run: <span className="mono">{gh.check_run.status}</span>{gh.check_run.html_url ? <> · <a href={gh.check_run.html_url} target="_blank" rel="noreferrer">open</a></> : null}{gh.check_run.message ? ` · ${gh.check_run.message}` : ''}</p>}
+      </div>}
       {gh && <pre className="code-block" style={{marginTop:12}}>{JSON.stringify(gh, null, 2)}</pre>}
       <p className="muted small" style={{marginTop:10}}>Webhook endpoint: <code>/api/integrations/github/webhook</code> (signature-verified when <code>GITHUB_WEBHOOK_SECRET</code> is set). Check-run posting is attempted only when requested and requires token permission (checks:write); failures are returned honestly.</p>
     </Panel>
