@@ -284,6 +284,12 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
       <Panel title="Guided Fix plan / evidence">
         <p className="muted small">Guided Fix generates a reviewable diff plan from real imported source. "Apply in isolated copy" applies only to a temporary copy (original import is never mutated), then runs allowlisted tests/rescan when requested and reports evidence.</p>
         {fixPlan ? <pre className="code-block" style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(fixPlan, null, 2)}</pre> : <p className="muted">No guided fix plan generated yet.</p>}
+        {fixPlan?.applied && fixPlan?.patched_content && (
+          <div style={{marginTop:10}}>
+            <p className="muted small">Patched content is from the isolated copy (evidence). You can copy it into a PR manually, or use the GitHub fix-PR API when repo credentials/permissions are configured.</p>
+            <Button size="sm" variant="subtle" onClick={() => { void navigator.clipboard.writeText(String(fixPlan.patched_content)); }}>Copy patched content</Button>
+          </div>
+        )}
       </Panel>
     </div>
   );

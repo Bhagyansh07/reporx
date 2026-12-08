@@ -801,6 +801,7 @@ def apply_guided_fix_to_copy(*, source_dir: Path, finding: SecurityFinding, file
         "note": "Rescan ran on an isolated temp copy (not the original import). External scanners depend on installed binaries/config.",
     }
 
+    patched_content = "\n".join(original) + ("\n" if file_text.endswith("\n") else "")
     shutil.rmtree(tmp_root, ignore_errors=True)
     return {
         **plan,
@@ -812,6 +813,9 @@ def apply_guided_fix_to_copy(*, source_dir: Path, finding: SecurityFinding, file
         "test_result": test_result,
         "rescan_ran": True,
         "rescan": rescan,
+        "patched_file": finding.file,
+        "patched_content": patched_content[:200000],
+        "patched_content_truncated": len(patched_content) > 200000,
         "message": "Patch applied to an isolated temp copy only. Original import was not modified. Review test/rescan evidence below.",
     }
 
