@@ -1,9 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="16" fill="#F7F6F3"/>
-  <g fill="#0F766E">
-    <rect x="14" y="14" width="15" height="15" rx="4" opacity="0.95"/>
-    <rect x="35" y="14" width="15" height="15" rx="4" opacity="0.45"/>
-    <rect x="14" y="35" width="15" height="15" rx="4" opacity="0.65"/>
-    <rect x="35" y="35" width="15" height="15" rx="4" opacity="0.25"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#171B15" />
+  <rect x="2" y="2" width="60" height="60" rx="12" stroke="#E6EDDA" stroke-opacity="0.14" stroke-width="2" />
+  <path d="M18 20H32V32H46" stroke="#A5AB9B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M18 44H32V32" stroke="#A5AB9B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="13" y="15" width="10" height="10" rx="2.5" fill="#F1F2E9" />
+  <rect x="13" y="39" width="10" height="10" rx="2.5" fill="#8DB79A" />
+  <rect x="27" y="27" width="10" height="10" rx="2.5" fill="#C6E96A" />
+  <rect x="41" y="27" width="10" height="10" rx="2.5" fill="#F1F2E9" />
 </svg>

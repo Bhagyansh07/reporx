@@ -1,4 +1,5 @@
 import type {
+  AIReviewResponse,
   AnalyzeResult,
   ApiAction,
   ApiSlot,
@@ -10,11 +11,14 @@ import type {
   DemoToken,
   Finding,
   Health,
+  ImportFileResponse,
   ImportRecord,
+  ImportTreeResponse,
   IsolationCheck,
   LogOut,
   MetaConfig,
   Project,
+  ProjectIntelligence,
   ProofReport,
   Provider,
   ProviderKeyResult,
@@ -22,12 +26,15 @@ import type {
   RlsResult,
   Run,
   RunNode,
+  SbomReport,
   ScanResult,
   SecurityPolicy,
   SessionUser,
   SpecBundle,
   TamperOut,
   Tenant,
+  TraceSpan,
+  TraceSummary,
   UsageSummary,
 } from './types';
 
@@ -362,37 +369,65 @@ export const api = {
     );
   },
 
-  getProjectIntelligence(token: string, projectId: string): Promise<any> {
-    return request(`/projects/${projectId}/intelligence`, { token }).then(asJson<any>);
+  getProjectIntelligence(token: string, projectId: string): Promise<ProjectIntelligence> {
+    return request(`/projects/${projectId}/intelligence`, { token }).then(
+      asJson<ProjectIntelligence>,
+    );
   },
 
-
-  aiReview(token: string, projectId: string, body: { question: string; provider_mode?: string }): Promise<any> {
-    return request(`/projects/${projectId}/ai-review`, { token, method: 'POST', body }).then(asJson<any>);
+  aiReview(
+    token: string,
+    projectId: string,
+    body: { question: string; provider_mode?: string },
+  ): Promise<AIReviewResponse> {
+    return request(`/projects/${projectId}/ai-review`, {
+      token,
+      method: 'POST',
+      body,
+    }).then(asJson<AIReviewResponse>);
   },
-  guidedFix(token: string, findingId: string, opts?: { apply?: boolean; run_tests?: string }): Promise<any> {
+
+  guidedFix(
+    token: string,
+    findingId: string,
+    opts?: { apply?: boolean; run_tests?: string },
+  ): Promise<{ message?: string; diff?: string; applied?: boolean; status?: string }> {
     const params = new URLSearchParams();
     if (opts?.apply) params.set('apply', 'true');
     if (opts?.run_tests) params.set('run_tests', opts.run_tests);
     const qs = params.toString() ? `?${params.toString()}` : '';
-    return request(`/security/findings/${findingId}/guided-fix${qs}`, { token, method: 'POST' }).then(asJson<any>);
-  },
-  getProjectSbom(token: string, projectId: string): Promise<any> {
-    return request(`/projects/${projectId}/sbom`, { token }).then(asJson<any>);
+    return request(`/security/findings/${findingId}/guided-fix${qs}`, {
+      token,
+      method: 'POST',
+    }).then(asJson<{ message?: string; diff?: string; applied?: boolean; status?: string }>);
   },
 
+  getProjectSbom(token: string, projectId: string): Promise<SbomReport> {
+    return request(`/projects/${projectId}/sbom`, { token }).then(asJson<SbomReport>);
+  },
 
-  compareScans(token: string, runId: string): Promise<any> {
-    return request(`/runs/${runId}/security/compare`, { token }).then(asJson<any>);
+  compareScans(token: string, runId: string): Promise<Record<string, unknown>> {
+    return request(`/runs/${runId}/security/compare`, { token }).then(
+      asJson<Record<string, unknown>>,
+    );
   },
-  getTraces(token: string, runId: string): Promise<any> {
-    return request(`/runs/${runId}/traces`, { token }).then(asJson<any>);
+
+  getTraces(token: string, runId: string): Promise<{ traces: TraceSpan[] }> {
+    return request(`/runs/${runId}/traces`, { token }).then(asJson<{ traces: TraceSpan[] }>);
   },
-  getTraceSummary(token: string, runId: string): Promise<any> {
-    return request(`/runs/${runId}/traces/summary`, { token }).then(asJson<any>);
+
+  getTraceSummary(token: string, runId: string): Promise<TraceSummary> {
+    return request(`/runs/${runId}/traces/summary`, { token }).then(asJson<TraceSummary>);
   },
-  getImportFile(token: string, importId: string, path: string): Promise<{ path: string; content: string; truncated?: boolean; binary?: boolean }> {
-    return request(`/imports/${importId}/file?path=${encodeURIComponent(path)}`, { token }).then(asJson<any>);
+
+  getImportTree(token: string, importId: string): Promise<ImportTreeResponse> {
+    return request(`/imports/${importId}/tree`, { token }).then(asJson<ImportTreeResponse>);
+  },
+
+  getImportFile(token: string, importId: string, path: string): Promise<ImportFileResponse> {
+    return request(`/imports/${importId}/file?path=${encodeURIComponent(path)}`, { token }).then(
+      asJson<ImportFileResponse>,
+    );
   },
   getScanHistory(token: string, runId: string): Promise<any[]> {
     return request(`/runs/${runId}/security/scans`, { token }).then(asJson<any[]>);

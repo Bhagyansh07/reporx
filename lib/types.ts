@@ -1,4 +1,249 @@
-export type ViewKey = 'overview' | 'architecture' | 'security' | 'ai_review' | 'runtime' | 'history' | 'integrations' | 'build' | 'projects' | 'advanced' | 'audit';
+export type ViewKey =
+  | 'overview'
+  | 'projects'
+  | 'architecture'
+  | 'code_explorer'
+  | 'ai_review'
+  | 'security'
+  | 'merge_guard'
+  | 'repair_pack'
+  | 'history'
+  | 'runtime'
+  | 'integrations'
+  | 'build'
+  | 'audit'
+  | 'advanced';
+
+export type NodeLayerCategory = 'frontend' | 'api' | 'backend' | 'data' | 'external';
+
+export interface IntelligenceFramework {
+  name: string;
+  evidence: string;
+  confidence: 'high' | 'medium' | 'low' | string;
+}
+
+export interface IntelligenceRoute {
+  path: string;
+  file: string;
+  kind: string;
+  method: string;
+  line?: number;
+  handler?: string;
+  evidence: string;
+  confidence: string;
+}
+
+export interface IntelligenceModel {
+  name: string;
+  file: string;
+  kind: string;
+  line?: number;
+  fields?: string[];
+  evidence: string;
+  confidence: string;
+}
+
+export interface IntelligenceSymbol {
+  name: string;
+  kind: string;
+  file: string;
+  line?: number;
+  end_line?: number;
+  evidence: string;
+  confidence: string;
+}
+
+export interface IntelligenceImportRef {
+  from: string;
+  to: string;
+  kind: string;
+  evidence: string;
+  confidence: string;
+  level?: number;
+}
+
+export interface IntelligenceCallRef {
+  from_file: string;
+  from_symbol: string;
+  to: string;
+  kind: string;
+  line?: number;
+  evidence: string;
+  confidence: string;
+}
+
+export interface IntelligenceGraphNode {
+  id: string;
+  label: string;
+  kind: string;
+  file?: string;
+  path?: string;
+  line?: number;
+  end_line?: number;
+  framework?: string;
+  file_count?: number;
+  evidence?: string;
+  confidence?: string;
+  inferred?: boolean;
+  description?: string;
+  layer?: NodeLayerCategory;
+}
+
+export interface IntelligenceGraphEdge {
+  from: string;
+  to: string;
+  kind: string;
+  evidence?: string;
+  confidence?: string;
+  line?: number;
+  inferred?: boolean;
+}
+
+export interface ProjectIntelligence {
+  project_id: string;
+  import_id: string | null;
+  status: string;
+  mode?: string;
+  files: number;
+  total_bytes?: number;
+  languages: string[];
+  extensions?: Record<string, number>;
+  frameworks: IntelligenceFramework[];
+  routes: IntelligenceRoute[];
+  models: IntelligenceModel[];
+  entrypoints: Array<{ file: string; kind: string; evidence: string; confidence: string }>;
+  symbols: IntelligenceSymbol[];
+  imports: IntelligenceImportRef[];
+  calls?: IntelligenceCallRef[];
+  call_edges_count?: number;
+  manifests: string[];
+  top_directories?: Array<{ name: string; files: number }>;
+  codebase_map?: {
+    total_files?: number;
+    files?: string[];
+    languages?: Record<string, number>;
+    routes?: IntelligenceRoute[];
+    models?: IntelligenceModel[];
+  };
+  graph: {
+    nodes: IntelligenceGraphNode[];
+    edges: IntelligenceGraphEdge[];
+    mode: string;
+    simulated: boolean;
+    note?: string;
+    node_count?: number;
+    edge_count?: number;
+  };
+  limitations: string[];
+  index_meta?: {
+    mode: string;
+    persisted: boolean;
+    source: string;
+    files_indexed: number;
+    symbols_indexed: number;
+    imports_indexed: number;
+    calls_indexed: number;
+  };
+  is_demo_sample?: boolean;
+}
+
+export interface ImportTreeEntry {
+  name: string;
+  path: string;
+  type: 'file' | 'dir' | string;
+  size?: number | null;
+  children?: ImportTreeEntry[];
+}
+
+export interface ImportTreeResponse {
+  id: string;
+  tree: ImportTreeEntry[];
+}
+
+export interface ImportFileResponse {
+  path: string;
+  size?: number;
+  truncated?: boolean;
+  binary?: boolean;
+  content: string;
+}
+
+export interface AIReviewResponse {
+  answer: string;
+  mode?: string;
+  provider?: string;
+  model?: string | null;
+  simulated?: boolean;
+  warning?: string | null;
+  context_files?: string[];
+  citations?: Array<{ file: string; line?: number; reason?: string }>;
+  next_actions?: string[];
+}
+
+export interface SbomComponent {
+  name: string;
+  version?: string;
+  ecosystem?: string;
+  purl?: string;
+  source?: string;
+}
+
+export interface SbomReport {
+  project_id: string;
+  import_id?: string | null;
+  format: string;
+  spec_version: string;
+  component_count: number;
+  components?: SbomComponent[];
+  manifests?: string[];
+}
+
+export interface TraceSpan {
+  id?: string;
+  trace_id: string;
+  span_id?: string;
+  service: string;
+  operation: string;
+  duration_ms: number;
+  status: string;
+  attributes?: Record<string, unknown>;
+}
+
+export interface TraceSummary {
+  trace_count: number;
+  total_spans: number;
+  error_count: number;
+  latency_ms?: { avg?: number; max?: number };
+  services?: Array<{ name: string; span_count: number }>;
+  top_operations?: Array<{ name: string; count: number }>;
+  correlations?: {
+    files_seen_in_trace_attributes?: Array<{ file: string; count: number }>;
+    routes_seen_in_trace_attributes?: Array<{ route: string; count: number }>;
+    trace_files_to_findings?: Array<{
+      trace_file: string;
+      span_count: number;
+      matching_findings?: Array<{ severity: string; rule: string; line?: number }>;
+    }>;
+  };
+  limitations?: string[];
+}
+
+export type AnalysisStageKey =
+  | 'reading'
+  | 'scanning'
+  | 'languages'
+  | 'frameworks'
+  | 'entrypoints'
+  | 'symbols'
+  | 'routes_models'
+  | 'graph';
+
+export interface AnalysisStageState {
+  key: AnalysisStageKey;
+  label: string;
+  detail: string;
+  status: 'pending' | 'active' | 'done' | 'error';
+}
 
 export type RunStatus = 'queued' | 'running' | 'blocked' | 'passed' | 'failed' | 'cancelled';
 export type NodeStatus =

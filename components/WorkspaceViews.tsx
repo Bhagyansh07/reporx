@@ -13,25 +13,29 @@ function useTokenProject() {
 export function OverviewView() {
   const { token, projectId, w } = useTokenProject();
   const [intel, setIntel] = useState<any>(null);
-  useEffect(() => { if (token && projectId) api.getProjectIntelligence(token, projectId).then(setIntel).catch(()=>{}); }, [token, projectId]);
-  const map = intel?.codebase_map;
+  useEffect(() => {
+    if (token && projectId) {
+      api.getProjectIntelligence(token, projectId).then(setIntel).catch(() => {});
+    }
+  }, [token, projectId]);
+
   return <div className="view">
-    <ViewHead code="01" title="Overview" description="Real project state. Nothing here is simulated unless explicitly labeled." />
+    <ViewHead code="Overview" title="Project Overview" description="Real project state, static intelligence summary, and scan evidence." />
     <div className="grid2">
       <Panel title="Project">
         <p><strong>{w.activeProject?.name || 'No project selected'}</strong></p>
-        <p className="muted small">ID: {projectId || '?'}</p>
-        <p className="muted small">Imports: {(w.imports||[]).length} · Runs: {(w.runs||[]).length}</p>
-        <p className="muted small" style={{marginTop:8}}>Use the Projects view to import a ZIP/GitHub repo, then run scans and review evidence.</p>
+        <p className="muted small">ID: {projectId || '—'}</p>
+        <p className="muted small">Imports: {(w.imports || []).length} · Runs: {(w.runs || []).length}</p>
+        <p className="muted small" style={{ marginTop: 8 }}>Use Home / Import to bring in a GitHub repo or ZIP archive, then explore the System Map and Code Explorer.</p>
       </Panel>
       <Panel title="Codebase snapshot (static)">
         {intel ? <div className="muted small">
-          <div><strong>Files:</strong> {map?.total_files ?? 0} (showing {map?.files?.length ?? 0})</div>
-          <div><strong>Languages:</strong> {Object.keys(map?.languages||{}).join(', ') || 'unknown'}</div>
-          <div><strong>Routes:</strong> {(map?.routes||[]).length} · <strong>Models:</strong> {(map?.models||[]).length}</div>
-          <div><strong>Graph:</strong> {intel.graph?.node_count||0} nodes · {intel.graph?.edge_count||0} edges</div>
-          <div style={{marginTop:8}}><Badge tone={intel.status==='indexed'?'good':'warn'}>{intel.status || 'unknown'}</Badge> <span className="muted">mode: {intel.mode}</span></div>
-        </div> : <p className="muted">Select a project to load indexed codebase intelligence.</p>}
+          <div><strong>Files:</strong> {intel.files ?? 0}</div>
+          <div><strong>Languages:</strong> {(intel.languages || []).join(', ') || 'unknown'}</div>
+          <div><strong>Routes:</strong> {(intel.routes || []).length} · <strong>Models:</strong> {(intel.models || []).length}</div>
+          <div><strong>Graph:</strong> {(intel.graph?.nodes || []).length} nodes · {(intel.graph?.edges || []).length} edges</div>
+          <div style={{ marginTop: 8 }}><Badge tone={intel.status === 'indexed' || intel.status === 'ready' ? 'good' : 'warn'}>{intel.status || 'unknown'}</Badge> <span className="muted">mode: {intel.graph?.mode || intel.mode || 'static'}</span></div>
+        </div> : <p className="muted">Select or import a project to load indexed codebase intelligence.</p>}
       </Panel>
     </div>
     <Panel title="Latest scan evidence">

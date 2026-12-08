@@ -1,15 +1,22 @@
 import { SiteShell } from '../components/site/SiteShell';
-import { Hero, ProductExplorer, FeatureGrid, HowItWorks, TrustSection, CtaSection } from '../components/site/HomeSections';
+import {
+  CapabilityShowcases,
+  DocsAndCtaSection,
+  Hero,
+  HowItWorks,
+  ProblemAndSolutionSection,
+  ProductExplorer,
+} from '../components/site/HomeSections';
 
 export default function HomePage() {
   return (
     <SiteShell>
       <Hero />
       <ProductExplorer />
-      <FeatureGrid />
+      <ProblemAndSolutionSection />
+      <CapabilityShowcases />
       <HowItWorks />
-      <TrustSection />
-      <CtaSection />
+      <DocsAndCtaSection />
     </SiteShell>
   );
 }

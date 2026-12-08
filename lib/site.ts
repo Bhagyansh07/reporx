@@ -1,9 +1,9 @@
 export const SITE = {
   name: 'RepoRx',
-  product: 'RepoRx ? AI Engineering Intelligence & Code Review Platform',
-  tagline: 'Understand your codebase. Catch risky changes before they ship.',
+  product: 'RepoRx — Codebase Intelligence & Visual Architecture',
+  tagline: 'Understand the system behind your code.',
   description:
-    'RepoRx helps teams import a codebase, run real security/quality checks, review findings with evidence, and track risk before release. Built for honest, demoable engineering workflows.',
+    'Turn unfamiliar repositories into interactive software maps. Explore architecture, trace dependencies, uncover risks and understand how your application actually works.',
   github: 'https://github.com/Bhagyansh07/reporx',
   docs: '/docs/',
   app: '/app/',
@@ -16,9 +16,7 @@ export const SITE = {
 
 export const NAV = [
   { href: '/#product', label: 'Product' },
+  { href: '/#capabilities', label: 'Capabilities' },
   { href: '/#how-it-works', label: 'How it works' },
-  { href: '/#trust', label: 'Trust' },
-  { href: '/changelog/', label: 'Changelog' },
-  { href: '/docs/', label: 'Docs' },
-  { href: '/beta/', label: 'Early access' },
+  { href: '/docs/', label: 'Documentation' },
 ];

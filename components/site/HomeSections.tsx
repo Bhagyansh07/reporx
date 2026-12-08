@@ -1,101 +1,266 @@
-import Link from "next/link";
-import { SITE } from "../../lib/site";
+'use client';
 
-const EXPLORER = [
-  { label: "Architecture", value: "12 modules mapped", note: "Illustrative sample project", tone: "good" },
-  { label: "Security", value: "3 findings", note: "1 high, 2 medium (demo)", tone: "warn" },
-  { label: "Dependencies", value: "2 risky packages", note: "Version evidence required", tone: "warn" },
-  { label: "Quality", value: "82/100", note: "Based on recorded checks", tone: "good" },
-];
+import Link from 'next/link';
+import { motion } from 'motion/react';
+import {
+  ArrowRight,
+  BookOpen,
+  Bot,
+  Code2,
+  GitPullRequest,
+  Layers,
+  ShieldCheck,
+  Wrench,
+} from 'lucide-react';
+import { SITE } from '../../lib/site';
+import { HeroCanvas } from './HeroCanvas';
+import { ProductShowcase } from './ProductShowcase';
 
-const FEATURES = [
-  ["Import & index", "Bring a repo by GitHub URL or ZIP. Files are scanned for secrets/taint before use."],
-  ["Real scan evidence", "Security checks run as real local rules where available. Missing scanners are shown as Not Run ? never fake Passed."],
-  ["Findings with context", "Every issue keeps file/line, rule, severity, and a fix prompt preview."],
-  ["Proof & audit trail", "Runs produce an auditable record and evidence-based score. Simulated evidence is labeled."],
-  ["Safe demo mode", "Works without API keys. Add Ollama or cloud LLMs later; external AI is optional and consent-gated by design."],
-  ["Built to extend", "Architecture supports scanners, merge guard, SBOM, baselines, and runtime tracing as configured capabilities."],
-];
-
-const STEPS = [
-  ["1. Import", "Add a public GitHub repo or ZIP. RepoRx indexes files and flags risky content."],
-  ["2. Analyze", "Generate a spec/plan and run the safety checks available in your environment."],
-  ["3. Review evidence", "See findings, proof score, and audit record ? with honest simulated/not-run labels."],
-  ["4. Fix & re-check", "Use fix prompts and re-run scans. Only verified results count as passed."],
+const HOW_IT_WORKS_STEPS = [
+  ['01', 'Import codebase', 'Connect a public GitHub URL with optional ref or upload a project ZIP up to 25 MB.'],
+  ['02', 'Scan & index', 'Secrets are redacted and files are indexed for language, framework, and manifest metadata.'],
+  ['03', 'Build system map', 'AST and import resolution organize routes, models, services, and dependencies into a graph.'],
+  ['04', 'Inspect source', 'Click any node or edge to trace connections and read exact source lines in Code Explorer.'],
+  ['05', 'Review & repair', 'Run security checks, PR Merge Guard, grounded AI review, and isolated guided fix plans.'],
 ];
 
 export function Hero() {
   return (
-    <section className="site-hero">
-      <div className="site-wrap hero-grid">
-        <div>
-          <p className="eyebrow">AI Engineering Intelligence & Code Review</p>
-          <h1>Understand your codebase. <span className="hero-accent">Catch risky changes before they ship.</span></h1>
-          <p className="hero-lead">{SITE.description}</p>
-          <div className="hero-actions">
-            <Link className="btn btn-primary" href={SITE.app}>Open the workspace</Link>
-            <a className="btn btn-ghost" href={SITE.github} target="_blank" rel="noreferrer">View on GitHub</a>
-          </div>
-          <div className="hero-notes">
-            <span>Zero-key demo</span><span>Evidence over claims</span><span>Open source</span>
+    <section className="border-b border-[var(--border)] bg-[var(--bg-page)] pt-12 pb-16 sm:pt-16 sm:pb-24">
+      <div className="mx-auto max-w-[1260px] px-5 sm:px-8">
+        <div className="max-w-3xl">
+          <p className="font-mono text-[11.5px] font-medium tracking-[0.04em] text-[var(--text-secondary)]">
+            Codebase intelligence. Visual architecture. Evidence-grounded AI.
+          </p>
+
+          <h1 className="mt-4 text-4xl font-semibold tracking-[-0.035em] text-[var(--text-primary)] sm:text-5xl lg:text-[54px] lg:leading-[1.06]">
+            Understand the system behind your code.
+          </h1>
+
+          <p className="mt-4 max-w-2xl text-[16px] leading-[1.65] text-[var(--text-secondary)]">
+            Turn unfamiliar repositories into interactive software maps. Explore architecture, trace dependencies, uncover risks and understand how your application actually works.
+          </p>
+
+          <div className="mt-7 flex flex-wrap items-center gap-3">
+            <Link className="btn btn-primary" href={SITE.app}>
+              <span>Explore your codebase</span>
+              <ArrowRight className="h-4 w-4" strokeWidth={2} />
+            </Link>
+            <Link className="btn btn-subtle" href={SITE.docs}>
+              Read documentation
+            </Link>
           </div>
         </div>
-        <div className="hero-panel glass-panel">
-          <div className="hero-panel-head">
-            <span className="kicker">Live workspace preview</span>
-            <span className="badge tone-good">demo available</span>
+
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25 }}
+          className="mt-12"
+        >
+          <HeroCanvas />
+        </motion.div>
+      </div>
+    </section>
+  );
+}
+
+export function ProblemAndSolutionSection() {
+  return (
+    <section className="border-b border-[var(--border)] bg-[var(--bg-page)] py-20 sm:py-24">
+      <div className="mx-auto max-w-[1260px] px-5 sm:px-8">
+        {/* 3. Problem */}
+        <div className="grid grid-cols-1 gap-10 border-b border-[var(--border)] pb-16 lg:grid-cols-[0.95fr_1.05fr]">
+          <div>
+            <p className="font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--text-muted)]">
+              The Codebase Problem
+            </p>
+            <h2 className="mt-2.5 text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
+              Repositories show files. Engineering teams need system topology.
+            </h2>
           </div>
-          <div className="preview-stack">
-            <div className="preview-row"><span>Import</span><strong>GitHub / ZIP</strong><span className="badge tone-good">ready</span></div>
-            <div className="preview-row"><span>Security scan</span><strong>Local rules + evidence</strong><span className="badge tone-warn">labeled</span></div>
-            <div className="preview-row"><span>Proof score</span><strong>Evidence-based</strong><span className="badge tone-accent">auditable</span></div>
-            <div className="preview-row"><span>External scanners</span><strong>Semgrep/Trivy/OSV</strong><span className="badge tone-muted">not run until configured</span></div>
+          <div className="space-y-4 text-[15px] leading-relaxed text-[var(--text-secondary)]">
+            <p>
+              When onboarding onto an inherited repository or reviewing high-risk pull requests, flat directory trees hide how HTTP endpoints, domain services, ORM models, and third-party APIs actually depend on one another.
+            </p>
+            <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
+              {[
+                ['Hidden request paths', 'Routes, middleware, and services live across separate folders.'],
+                ['Opaque blast radius', 'Changing a shared module without knowing its callers introduces regressions.'],
+                ['Unverified AI summaries', 'Generic chat tools guess without citing indexed files or line numbers.'],
+                ['Disconnected security logs', 'Findings sit in raw lists separated from the components they affect.'],
+              ].map(([t, d]) => (
+                <div key={t} className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-main)] p-3.5">
+                  <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">{t}</div>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">{d}</p>
+                </div>
+              ))}
+            </div>
           </div>
-          <p className="preview-foot">No fake ?Passed?. Missing tools are shown as Not Run/Unsupported.</p>
+        </div>
+
+        {/* 4. How RepoRx Solves It */}
+        <div className="grid grid-cols-1 items-center gap-10 pt-16 lg:grid-cols-[1.05fr_0.95fr]">
+          <div>
+            <p className="font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--text-muted)]">
+              How RepoRx Solves It
+            </p>
+            <h2 className="mt-2.5 text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
+              Static extraction paired with an interactive node canvas.
+            </h2>
+            <p className="mt-3.5 text-[15px] leading-relaxed text-[var(--text-secondary)]">
+              RepoRx indexes your imported source deterministically—using Python AST parsing and JS/TS import heuristics—so every node, connection, and security finding traces back to an exact file path and confidence level.
+            </p>
+          </div>
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-5 font-mono text-xs">
+            <div className="flex items-center justify-between border-b border-[var(--border)] pb-3 text-[var(--text-muted)]">
+              <span>Extraction Output Contract</span>
+              <span>GET /api/projects/:id/intelligence</span>
+            </div>
+            <pre className="mt-3 overflow-x-auto text-[11.5px] leading-[1.65] text-[var(--text-primary)]">
+{`{
+  "languages": ["Python", "TypeScript"],
+  "frameworks": [{ "name": "fastapi", "confidence": "high" }],
+  "routes": 14,
+  "models": 7,
+  "graph": {
+    "nodes": 48,
+    "edges": 92,
+    "mode": "static-ast+heuristic"
+  }
+}`}
+            </pre>
+          </div>
         </div>
       </div>
     </section>
   );
 }
 
-export function ProductExplorer() {
+export function CapabilityShowcases() {
   return (
-    <section className="site-section" id="product">
-      <div className="site-wrap">
-        <div className="section-head">
-          <p className="eyebrow">Product explorer</p>
-          <h2>See what RepoRx surfaces ? clearly labeled.</h2>
-          <p>Sample output below is illustrative/demo-labeled. Real results come from your imported project and configured scanners.</p>
-        </div>
-        <div className="explorer-grid">
-          {EXPLORER.map((card) => (
-            <div className="explorer-card glass-panel" key={card.label}>
-              <p className="kicker">{card.label}</p>
-              <p className="explorer-value">{card.value}</p>
-              <p className="explorer-note"><span className={`dot tone-${card.tone}`} aria-hidden="true" />{card.note}</p>
+    <section className="border-b border-[var(--border)] bg-[var(--surface-main)] py-20 sm:py-24" id="capabilities">
+      <div className="mx-auto max-w-[1260px] space-y-20 px-5 sm:px-8">
+        {/* 5. System Map Showcase */}
+        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-2">
+          <div>
+            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+              <Layers className="h-3.5 w-3.5" />
+              <span>System Map</span>
             </div>
-          ))}
+            <h2 className="mt-2.5 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)] sm:text-3xl">
+              Hierarchical architecture exploration without spaghetti graphs.
+            </h2>
+            <p className="mt-3 text-[14.5px] leading-relaxed text-[var(--text-secondary)]">
+              Nodes group naturally into Frontend, API, Backend Services, Data, and External layers. Collapse large layers, search modules, filter categories, and inspect incoming or outgoing edges in one drawer.
+            </p>
+          </div>
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-page)] p-5">
+            <div className="space-y-2.5 font-mono text-xs">
+              <div className="flex items-center justify-between rounded-[6px] border border-[var(--border)] bg-[var(--surface-main)] px-3 py-2">
+                <span className="text-[var(--text-primary)]">Frontend Group (collapsed)</span>
+                <span className="text-[var(--cat-frontend)]">12 modules</span>
+              </div>
+              <div className="flex items-center justify-between rounded-[6px] border border-[var(--border)] bg-[var(--surface-main)] px-3 py-2">
+                <span className="text-[var(--text-primary)]">POST /api/runs/:id/security/scan</span>
+                <span className="text-[var(--cat-api)]">route</span>
+              </div>
+              <div className="flex items-center justify-between rounded-[6px] border border-[var(--border)] bg-[var(--surface-main)] px-3 py-2">
+                <span className="text-[var(--text-primary)]">services/security.py · scan_run</span>
+                <span className="text-[var(--cat-backend)]">python-ast</span>
+              </div>
+              <div className="flex items-center justify-between rounded-[6px] border border-[var(--border)] bg-[var(--surface-main)] px-3 py-2">
+                <span className="text-[var(--text-primary)]">Finding (findings)</span>
+                <span className="text-[var(--cat-data)]">model</span>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
-    </section>
-  );
-}
 
-export function FeatureGrid() {
-  return (
-    <section className="site-section muted">
-      <div className="site-wrap">
-        <div className="section-head">
-          <p className="eyebrow">Capabilities</p>
-          <h2>Built for real engineering review, not demo theater.</h2>
-        </div>
-        <div className="feature-grid">
-          {FEATURES.map(([title, body]) => (
-            <div className="feature-card" key={title}>
-              <h3>{title}</h3>
-              <p>{body}</p>
+        {/* 6 & 7. Code Explorer + AI Intelligence */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-page)] p-6">
+            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+              <Code2 className="h-3.5 w-3.5" />
+              <span>Code Explorer</span>
             </div>
-          ))}
+            <h3 className="mt-2.5 text-xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              Jump directly from any graph node to source lines.
+            </h3>
+            <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
+              Browse the imported directory tree, inspect syntax-highlighted code with line numbers, and see every symbol, route, model, and incoming reference in the active file.
+            </p>
+            <div className="mt-5 rounded-[8px] border border-[var(--code-border)] bg-[var(--code-bg)] p-3.5 font-mono text-[11.5px] text-[var(--code-fg)]">
+              <div className="text-[#7B8374]">backend/app/api/routes/imports.py:128</div>
+              <div className="mt-1.5">@router.get(&quot;/imports/&#123;import_id&#125;/tree&quot;)</div>
+              <div>async def get_import_tree(import_id: UUID, ...):</div>
+            </div>
+          </div>
+
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-page)] p-6">
+            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+              <Bot className="h-3.5 w-3.5" />
+              <span>AI Insights</span>
+            </div>
+            <h3 className="mt-2.5 text-xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              Structured engineering intelligence, not chat bubbles.
+            </h3>
+            <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
+              Ask architectural or security questions grounded in indexed files. Outputs separate source-backed facts from suggestions and clearly disclose when a fallback model is active.
+            </p>
+            <div className="mt-5 space-y-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-main)] p-3.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[var(--text-primary)]">Structured Sections</span>
+                <span className="font-mono text-[11px] text-[var(--text-muted)]">Summary · Evidence · Risks</span>
+              </div>
+              <div className="font-mono text-[11px] text-[var(--text-secondary)]">
+                Mode badge: live provider vs deterministic fallback
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 8 & 9. Security / Merge Guard + AI Repair Pack */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-page)] p-6">
+            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Security &amp; Merge Guard</span>
+            </div>
+            <h3 className="mt-2.5 text-xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              Real findings and PR diff risk analysis.
+            </h3>
+            <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
+              Runs built-in secret, taint, and SAST rules with honest reporting for unconfigured external scanners. Merge Guard analyzes GitHub PR diffs for high-risk patterns and optional Check Runs.
+            </p>
+            <div className="mt-5 flex items-center gap-3 font-mono text-[11.5px]">
+              <span className="rounded-[5px] border border-[rgba(215,127,116,0.35)] bg-[var(--bad-soft)] px-2.5 py-1 text-[var(--bad)]">
+                BLOCK on Critical/High
+              </span>
+              <span className="rounded-[5px] border border-[var(--border)] bg-[var(--surface-main)] px-2.5 py-1 text-[var(--text-secondary)]">
+                SARIF · HTML · JSON
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-page)] p-6">
+            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+              <Wrench className="h-3.5 w-3.5" />
+              <span>AI Repair Pack</span>
+            </div>
+            <h3 className="mt-2.5 text-xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              Reviewable guided fixes in isolated copies.
+            </h3>
+            <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
+              Select findings to generate remediation prompts and diff plans. Applying a fix modifies only an isolated temporary copy—your original repository import is never mutated without review.
+            </p>
+            <div className="mt-5 flex items-center gap-3 font-mono text-[11.5px]">
+              <span className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--surface-main)] px-2.5 py-1 text-[var(--text-secondary)]">
+                <GitPullRequest className="h-3.5 w-3.5" />
+                Explicit Fix PR optional
+              </span>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -104,17 +269,35 @@ export function FeatureGrid() {
 
 export function HowItWorks() {
   return (
-    <section className="site-section" id="how-it-works">
-      <div className="site-wrap">
-        <div className="section-head">
-          <p className="eyebrow">How it works</p>
-          <h2>From import to evidence-backed report.</h2>
+    <section className="border-b border-[var(--border)] bg-[var(--bg-page)] py-20 sm:py-24" id="how-it-works">
+      <div className="mx-auto max-w-[1260px] px-5 sm:px-8">
+        <div className="max-w-2xl">
+          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--text-muted)]">
+            How It Works
+          </p>
+          <h2 className="mt-2.5 text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
+            From repository import to verified system understanding.
+          </h2>
         </div>
-        <div className="steps-grid">
-          {STEPS.map(([title, body]) => (
-            <div className="step-card glass-panel" key={title}>
-              <h3>{title}</h3>
-              <p>{body}</p>
+
+        <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-5">
+          {HOW_IT_WORKS_STEPS.map(([num, title, desc]) => (
+            <div
+              key={num}
+              className="flex flex-col justify-between rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-5"
+            >
+              <div>
+                <span className="font-mono text-xs font-semibold text-[var(--text-muted)]">
+                  {num}
+                </span>
+                <h3 className="mt-2.5 text-[15px] font-semibold text-[var(--text-primary)]">
+                  {title}
+                </h3>
+                <p className="mt-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                  {desc}
+                </p>
+              </div>
+              <div className="mt-5 h-[2px] w-8 bg-[var(--accent)]" />
             </div>
           ))}
         </div>
@@ -123,40 +306,69 @@ export function HowItWorks() {
   );
 }
 
-export function TrustSection() {
+export function DocsAndCtaSection() {
   return (
-    <section className="site-section muted" id="trust">
-      <div className="site-wrap trust-grid">
-        <div>
-          <p className="eyebrow">Trust & honesty</p>
-          <h2>Evidence-first by design.</h2>
-          <p className="hero-lead">RepoRx separates real scan results, demo/simulated evidence, and unavailable tools. It never reports a scanner as passed when it did not run.</p>
+    <section className="bg-[var(--surface-main)] py-20 sm:py-24">
+      <div className="mx-auto max-w-[1260px] space-y-16 px-5 sm:px-8">
+        {/* 11. Documentation & DX */}
+        <div className="grid grid-cols-1 items-center gap-10 rounded-[12px] border border-[var(--border)] bg-[var(--bg-page)] p-7 sm:p-10 lg:grid-cols-[1.1fr_0.9fr]">
+          <div>
+            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>Documentation &amp; Developer Experience</span>
+            </div>
+            <h2 className="mt-2.5 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)] sm:text-3xl">
+              Built to inspect, self-host, and extend.
+            </h2>
+            <p className="mt-3 text-[14.5px] leading-relaxed text-[var(--text-secondary)]">
+              Read complete guides on AST indexing, relationship confidence, GitHub Merge Guard, local Ollama setup, and every FastAPI endpoint contract.
+            </p>
+            <div className="mt-6 flex flex-wrap gap-2.5">
+              <Link className="btn btn-subtle btn-sm" href="/docs/quickstart/">
+                Quickstart
+              </Link>
+              <Link className="btn btn-subtle btn-sm" href="/docs/architecture-mapping/">
+                Architecture Mapping
+              </Link>
+              <Link className="btn btn-subtle btn-sm" href="/docs/api-overview/">
+                API Reference
+              </Link>
+            </div>
+          </div>
+
+          <div className="rounded-[8px] border border-[var(--code-border)] bg-[var(--code-bg)] p-4 font-mono text-xs text-[var(--code-fg)]">
+            <div className="text-[#7B8374]"># Run full stack locally</div>
+            <div className="mt-2">git clone https://github.com/Bhagyansh07/reporx</div>
+            <div>docker compose up --build</div>
+            <div className="mt-3 text-[#C6E96A]"># Open workspace → http://localhost:8000/app</div>
+          </div>
         </div>
-        <div className="trust-list glass-panel">
-          <div className="trust-item"><span className="badge tone-good">Real</span><p>Import indexing, local rule checks, audit records, and stored evidence are real.</p></div>
-          <div className="trust-item"><span className="badge tone-warn">Labeled</span><p>Demo/placeholder evidence is explicitly labeled as simulated.</p></div>
-          <div className="trust-item"><span className="badge tone-muted">Not run</span><p>External scanners or runtime tracing show Not Run/Unsupported until configured.</p></div>
-          <div className="trust-item"><span className="badge tone-accent">Consent</span><p>External AI providers are optional. No keys required for the demo flow.</p></div>
+
+        {/* 12. Final Call to Action */}
+        <div className="flex flex-col items-start justify-between gap-6 border-t border-[var(--border)] pt-14 lg:flex-row lg:items-center">
+          <div className="max-w-xl">
+            <h2 className="text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
+              Stop reading unfamiliar code blindly.
+            </h2>
+            <p className="mt-2.5 text-[15px] text-[var(--text-secondary)]">
+              Import a repository into RepoRx to map its components, inspect its routes, and review security evidence.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link className="btn btn-primary" href={SITE.app}>
+              <span>Open workspace</span>
+              <ArrowRight className="h-4 w-4" strokeWidth={2} />
+            </Link>
+            <Link className="btn btn-subtle" href={SITE.docs}>
+              Read documentation
+            </Link>
+          </div>
         </div>
       </div>
     </section>
   );
 }
 
-export function CtaSection() {
-  return (
-    <section className="site-section">
-      <div className="site-wrap cta-panel glass-panel">
-        <div>
-          <p className="eyebrow">Ready to try it?</p>
-          <h2>Run the demo workspace in one click.</h2>
-          <p>No setup, no API key. Import a project and see the evidence trail.</p>
-        </div>
-        <div className="hero-actions">
-          <Link className="btn btn-primary" href={SITE.app}>Open workspace</Link>
-          <Link className="btn btn-ghost" href={SITE.beta}>Join early access</Link>
-        </div>
-      </div>
-    </section>
-  );
+export function ProductExplorer() {
+  return <ProductShowcase />;
 }

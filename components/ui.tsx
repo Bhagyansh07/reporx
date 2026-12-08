@@ -1,6 +1,8 @@
 'use client';
 
+import { useState } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { Check, Copy, X } from 'lucide-react';
 
 export type Tone = 'neutral' | 'good' | 'bad' | 'warn' | 'accent' | 'info' | 'muted';
 
@@ -27,7 +29,7 @@ export function Panel({
             {index && <span className="panel-index">{index}</span>}
             {title && <h2>{title}</h2>}
           </div>
-          {actions && <div className="panel-actions">{actions}</div>}
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
       <div className={flush ? 'panel-body flush' : 'panel-body'}>{children}</div>
@@ -39,13 +41,15 @@ export function Badge({
   tone = 'neutral',
   children,
   title,
+  className = '',
 }: {
   tone?: Tone;
   children: ReactNode;
   title?: string;
+  className?: string;
 }) {
   return (
-    <span className={`badge tone-${tone}`} title={title}>
+    <span className={`badge tone-${tone} ${className}`} title={title}>
       {children}
     </span>
   );
@@ -78,6 +82,103 @@ export function Button({
       {loading && <span className="spinner" aria-hidden="true" />}
       {children}
     </button>
+  );
+}
+
+export function CopyButton({
+  value,
+  label = 'Copy',
+  size = 'sm',
+}: {
+  value: string;
+  label?: string;
+  size?: 'sm' | 'xs';
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const onCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void onCopy()}
+      className={`inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface-secondary)] font-mono font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] ${
+        size === 'xs' ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-xs'
+      }`}
+      title={copied ? 'Copied' : `Copy ${label.toLowerCase()}`}
+    >
+      {copied ? (
+        <Check className="h-3.5 w-3.5 text-[var(--good)]" strokeWidth={2} />
+      ) : (
+        <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+      )}
+      {label && <span>{copied ? 'Copied' : label}</span>}
+    </button>
+  );
+}
+
+export function Skeleton({ className = '' }: { className?: string }) {
+  return (
+    <div
+      className={`animate-pulse rounded-[6px] bg-[var(--surface-secondary)] ${className}`}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function Modal({
+  open,
+  onClose,
+  title,
+  subtitle,
+  children,
+  maxWidth = 'max-w-xl',
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  subtitle?: string;
+  children: ReactNode;
+  maxWidth?: string;
+}) {
+  if (!open) return null;
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onClick={onClose}
+    >
+      <div
+        className={`w-full ${maxWidth} rounded-[12px] border border-[var(--border-strong)] bg-[var(--surface-overlay)] shadow-[var(--shadow-overlay)]`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--border)] px-5 py-4">
+          <div>
+            <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">{title}</h3>
+            {subtitle && <p className="mt-1 text-xs text-[var(--text-secondary)]">{subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="rounded-[6px] p-1 text-[var(--text-muted)] transition hover:bg-[var(--surface-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="p-5">{children}</div>
+      </div>
+    </div>
   );
 }
 
@@ -168,7 +269,7 @@ export function Empty({
 }
 
 export function Mono({ children, dim = false }: { children: ReactNode; dim?: boolean }) {
-  return <span className={dim ? 'mono mono-dim' : 'mono'}>{children}</span>;
+  return <span className={dim ? 'mono text-[var(--text-muted)]' : 'mono'}>{children}</span>;
 }
 
 export function KeyValue({
@@ -197,6 +298,9 @@ export function toneForStatus(status: string): Tone {
     case 'live':
     case 'valid':
     case 'pass':
+    case 'ready':
+    case 'indexed':
+    case 'allow':
       return 'good';
     case 'failed':
     case 'fail':
@@ -204,6 +308,8 @@ export function toneForStatus(status: string): Tone {
     case 'error':
     case 'critical':
     case 'high':
+    case 'quarantined':
+    case 'block':
       return 'bad';
     case 'running':
     case 'blocked':
@@ -212,6 +318,7 @@ export function toneForStatus(status: string): Tone {
     case 'mock':
     case 'warn':
     case 'medium':
+    case 'review':
       return 'warn';
     case 'skipped':
     case 'unconfigured':
