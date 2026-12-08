@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from app.services.intelligence import _build_graph, _detect_api_calls
 
@@ -29,8 +29,20 @@ def test_detect_api_calls_and_route_matching(tmp_path):
         paths=paths,
         imports=[],
         routes=[
-            {"method": "GET", "path": "/projects/{project_id}/intelligence", "file": "backend/app/api/routes/projects.py", "evidence": "fastapi-route", "confidence": "high"},
-            {"method": "POST", "path": "/projects", "file": "backend/app/api/routes/projects.py", "evidence": "fastapi-route", "confidence": "high"},
+            {
+                "method": "GET",
+                "path": "/projects/{project_id}/intelligence",
+                "file": "backend/app/api/routes/projects.py",
+                "evidence": "fastapi-route",
+                "confidence": "high",
+            },
+            {
+                "method": "POST",
+                "path": "/projects",
+                "file": "backend/app/api/routes/projects.py",
+                "evidence": "fastapi-route",
+                "confidence": "high",
+            },
         ],
         models=[],
         entrypoints=[],
@@ -44,6 +56,10 @@ def test_detect_api_calls_and_route_matching(tmp_path):
     # no fake nodes without evidence: every node has kind+label
     assert all(n.get("kind") and n.get("label") for n in graph["nodes"])
     # edges carry evidence/confidence
-    api_edges = [e for e in graph["edges"] if e["kind"] in ("calls-api","resolves-to-route","frontend-to-backend")]
+    api_edges = [
+        e
+        for e in graph["edges"]
+        if e["kind"] in ("calls-api", "resolves-to-route", "frontend-to-backend")
+    ]
     assert api_edges
     assert all(e.get("evidence") for e in api_edges)
