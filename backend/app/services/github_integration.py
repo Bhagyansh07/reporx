@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from app.core.config import get_settings
+from app.core.redact import redact
 
 API = "https://api.github.com"
 
@@ -36,7 +37,9 @@ def parse_repo(url: str) -> tuple[str, str]:
     if not m:
         m = re.search(r"^git@github\.com:([^/\s]+)/([^/\s#?]+?)(?:\.git)?$", raw)
     if not m:
-        raise ValueError("Invalid GitHub repository URL. Only https://github.com/<owner>/<repo> is supported.")
+        raise ValueError(
+            "Invalid GitHub repository URL. Only https://github.com/<owner>/<repo> is supported."
+        )
     owner = m.group(1)
     repo = m.group(2).removesuffix(".git")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", owner) or not re.fullmatch(r"[A-Za-z0-9_.-]+", repo):
@@ -62,22 +65,30 @@ async def post_json(client: httpx.AsyncClient, path: str, payload: dict[str, Any
 
 async def fetch_pr(repo_url: str, pr_number: int) -> dict[str, Any]:
     if not configured():
-        return {"configured": False, "status": "not_configured", "message": "GITHUB_TOKEN not configured. PR analysis unavailable."}
+        return {
+            "configured": False,
+            "status": "not_configured",
+            "message": "GITHUB_TOKEN not configured. PR analysis unavailable.",
+        }
     owner, repo = parse_repo(repo_url)
     async with httpx.AsyncClient(follow_redirects=True) as client:
         pr = await get_json(client, f"/repos/{owner}/{repo}/pulls/{pr_number}")
-        files = await get_json(client, f"/repos/{owner}/{repo}/pulls/{pr_number}/files?per_page=100")
+        files = await get_json(
+            client, f"/repos/{owner}/{repo}/pulls/{pr_number}/files?per_page=100"
+        )
     changed = []
     for f in files if isinstance(files, list) else []:
-        changed.append({
-            "filename": f.get("filename"),
-            "status": f.get("status"),
-            "additions": f.get("additions"),
-            "deletions": f.get("deletions"),
-            "changes": f.get("changes"),
-            "patch": (f.get("patch") or "")[:8000],
-            "sha": f.get("sha"),
-        })
+        changed.append(
+            {
+                "filename": f.get("filename"),
+                "status": f.get("status"),
+                "additions": f.get("additions"),
+                "deletions": f.get("deletions"),
+                "changes": f.get("changes"),
+                "patch": (f.get("patch") or "")[:8000],
+                "sha": f.get("sha"),
+            }
+        )
     return {
         "configured": True,
         "status": "fetched",
@@ -106,19 +117,44 @@ def analyze_pr_changes(pr: dict[str, Any]) -> dict[str, Any]:
         for i, line in enumerate(patch.splitlines(), start=1):
             if not line.startswith("+") or line.startswith("+++"):
                 continue
-            l = line[1:]
+            added_line = line[1:]
             checks = [
-                ("critical", "secret", r"(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{20,}|-----BEGIN (RSA|OPENSSH|EC) PRIVATE KEY-----)"),
-                ("high", "dangerous-exec", r"\b(eval\(|exec\(|os\.system\(|subprocess\..*shell\s*=\s*True)"),
-                ("high", "sql-injection-risk", r"(execute\(|cursor\.execute\().*(\+|f\"|\%s|format\()"),
+                (
+                    "critical",
+                    "secret",
+                    r"(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{20,}|-----BEGIN (RSA|OPENSSH|EC) PRIVATE KEY-----)",
+                ),
+                (
+                    "high",
+                    "dangerous-exec",
+                    r"\b(eval\(|exec\(|os\.system\(|subprocess\..*shell\s*=\s*True)",
+                ),
+                (
+                    "high",
+                    "sql-injection-risk",
+                    r"(execute\(|cursor\.execute\().*(\+|f\"|\%s|format\()",
+                ),
                 ("medium", "path-traversal-risk", r"open\([^)]*\+|os\.path\.join\([^)]*request"),
                 ("medium", "insecure-http", r"http://"),
                 ("low", "debug-log", r"console\.log\(|print\("),
             ]
             for sev, rule, rx in checks:
-                if re.search(rx, l, re.IGNORECASE):
-                    findings.append({"severity": sev, "rule": rule, "file": filename, "patch_line": i, "message": f"{rule} detected in added line", "evidence": l[:240]})
-    status = "block" if any(x["severity"] in ("critical", "high") for x in findings) else ("warn" if findings else "pass")
+                if re.search(rx, added_line, re.IGNORECASE):
+                    findings.append(
+                        {
+                            "severity": sev,
+                            "rule": rule,
+                            "file": filename,
+                            "patch_line": i,
+                            "message": f"{rule} detected in added line",
+                            "evidence": redact(added_line)[:240],
+                        }
+                    )
+    status = (
+        "block"
+        if any(x["severity"] in ("critical", "high") for x in findings)
+        else ("warn" if findings else "pass")
+    )
     return {
         "status": status,
         "summary": {
@@ -129,8 +165,16 @@ def analyze_pr_changes(pr: dict[str, Any]) -> dict[str, Any]:
             "total": len(findings),
         },
         "merge_guard": {
-            "recommendation": "block" if status == "block" else ("review" if status == "warn" else "allow"),
-            "reason": "High/critical findings detected in changed lines." if status == "block" else ("Warnings detected; review recommended." if status == "warn" else "No high-risk patterns detected in changed lines (limited to diff analysis)."),
+            "recommendation": "block"
+            if status == "block"
+            else ("review" if status == "warn" else "allow"),
+            "reason": "High/critical findings detected in changed lines."
+            if status == "block"
+            else (
+                "Warnings detected; review recommended."
+                if status == "warn"
+                else "No high-risk patterns detected in changed lines (limited to diff analysis)."
+            ),
             "simulated": False,
             "scope": "pr_diff_only",
         },
@@ -153,64 +197,173 @@ def verify_webhook_signature(body: bytes, signature_256: str | None) -> bool:
     return hmac.compare_digest(expected, signature_256)
 
 
-async def create_check_run(*, repo_url: str, head_sha: str, name: str = "RepoRx Merge Guard", conclusion: str, summary: str, details: str = "") -> dict[str, Any]:
+async def create_check_run(
+    *,
+    repo_url: str,
+    head_sha: str,
+    name: str = "RepoRx Merge Guard",
+    conclusion: str,
+    summary: str,
+    details: str = "",
+) -> dict[str, Any]:
     if not configured():
-        return {"configured": False, "status": "not_configured", "message": "GITHUB_TOKEN not configured. Cannot create check run."}
-    if conclusion not in {"success", "failure", "neutral", "cancelled", "skipped", "timed_out", "action_required"}:
-        return {"configured": True, "status": "invalid_request", "message": "Invalid check-run conclusion."}
+        return {
+            "configured": False,
+            "status": "not_configured",
+            "message": "GITHUB_TOKEN not configured. Cannot create check run.",
+        }
+    if conclusion not in {
+        "success",
+        "failure",
+        "neutral",
+        "cancelled",
+        "skipped",
+        "timed_out",
+        "action_required",
+    }:
+        return {
+            "configured": True,
+            "status": "invalid_request",
+            "message": "Invalid check-run conclusion.",
+        }
     owner, repo = parse_repo(repo_url)
     payload = {
         "name": name,
         "head_sha": head_sha,
         "status": "completed",
         "conclusion": conclusion,
-        "output": {"title": name, "summary": summary[:65535], "text": (details[:65535] if details else None)},
+        "output": {
+            "title": name,
+            "summary": summary[:65535],
+            "text": (details[:65535] if details else None),
+        },
     }
     async with httpx.AsyncClient(follow_redirects=True) as client:
         try:
             data = await post_json(client, f"/repos/{owner}/{repo}/check-runs", payload)
-            return {"configured": True, "status": "created", "check_run_id": data.get("id"), "html_url": data.get("html_url"), "conclusion": data.get("conclusion")}
+            return {
+                "configured": True,
+                "status": "created",
+                "check_run_id": data.get("id"),
+                "html_url": data.get("html_url"),
+                "conclusion": data.get("conclusion"),
+            }
         except Exception as e:
-            return {"configured": True, "status": "error", "message": str(e)[:300], "note": "Token may lack checks:write permission or repo access."}
+            return {
+                "configured": True,
+                "status": "error",
+                "message": str(e)[:300],
+                "note": "Token may lack checks:write permission or repo access.",
+            }
 
 
-
-async def create_fix_branch_and_pr(*, repo_url: str, base_branch: str, new_branch: str, file_path: str, file_content: str, commit_message: str, pr_title: str, pr_body: str) -> dict[str, Any]:
+async def create_fix_branch_and_pr(
+    *,
+    repo_url: str,
+    base_branch: str,
+    new_branch: str,
+    file_path: str,
+    file_content: str,
+    commit_message: str,
+    pr_title: str,
+    pr_body: str,
+) -> dict[str, Any]:
     # Best-effort GitHub Contents API + PR creation. Requires token with repo contents/pull permissions.
     if not configured():
-        return {"configured": False, "status": "not_configured", "message": "GITHUB_TOKEN not configured. Cannot create branch/PR."}
+        return {
+            "configured": False,
+            "status": "not_configured",
+            "message": "GITHUB_TOKEN not configured. Cannot create branch/PR.",
+        }
     owner, repo = parse_repo(repo_url)
     # basic safety validation (no path traversal / ref injection)
-    if not re.fullmatch(r"[A-Za-z0-9._\-/]+", base_branch or "") or not re.fullmatch(r"[A-Za-z0-9._\-/]+", new_branch or ""):
+    if not re.fullmatch(r"[A-Za-z0-9._\-/]+", base_branch or "") or not re.fullmatch(
+        r"[A-Za-z0-9._\-/]+", new_branch or ""
+    ):
         return {"configured": True, "status": "invalid_request", "message": "Invalid branch name."}
-    if ".." in file_path.split("/") or file_path.startswith("/") or not re.fullmatch(r"[A-Za-z0-9._\-/]+", file_path or ""):
+    if (
+        ".." in file_path.split("/")
+        or file_path.startswith("/")
+        or not re.fullmatch(r"[A-Za-z0-9._\-/]+", file_path or "")
+    ):
         return {"configured": True, "status": "invalid_request", "message": "Invalid file path."}
     async with httpx.AsyncClient(follow_redirects=True) as client:
         try:
             base = await get_json(client, f"/repos/{owner}/{repo}/git/ref/heads/{base_branch}")
-            sha = (((base or {}).get("object") or {}).get("sha"))
+            sha = ((base or {}).get("object") or {}).get("sha")
             if not sha:
-                return {"configured": True, "status": "error", "message": "Could not resolve base branch SHA."}
+                return {
+                    "configured": True,
+                    "status": "error",
+                    "message": "Could not resolve base branch SHA.",
+                }
             ref_payload = {"ref": f"refs/heads/{new_branch}", "sha": sha}
-            r = await client.post(f"{API}/repos/{owner}/{repo}/git/refs", headers=_headers(), json=ref_payload, timeout=30)
+            r = await client.post(
+                f"{API}/repos/{owner}/{repo}/git/refs",
+                headers=_headers(),
+                json=ref_payload,
+                timeout=30,
+            )
             if r.status_code >= 400:
-                return {"configured": True, "status": "error", "message": f"Branch create failed: {r.status_code} {r.text[:200]}"}
+                return {
+                    "configured": True,
+                    "status": "error",
+                    "message": f"Branch create failed: {r.status_code} {r.text[:200]}",
+                }
             existing_sha = None
-            gf = await client.get(f"{API}/repos/{owner}/{repo}/contents/{file_path.lstrip('/')}", headers=_headers(), params={"ref": new_branch}, timeout=30)
+            gf = await client.get(
+                f"{API}/repos/{owner}/{repo}/contents/{file_path.lstrip('/')}",
+                headers=_headers(),
+                params={"ref": new_branch},
+                timeout=30,
+            )
             if gf.status_code == 200:
-                existing_sha = (gf.json() or {}).get('sha')
+                existing_sha = (gf.json() or {}).get("sha")
             import base64
-            put_payload = {"message": commit_message, "content": base64.b64encode(file_content.encode('utf-8')).decode('ascii'), "branch": new_branch}
+
+            put_payload = {
+                "message": commit_message,
+                "content": base64.b64encode(file_content.encode("utf-8")).decode("ascii"),
+                "branch": new_branch,
+            }
             if existing_sha:
                 put_payload["sha"] = existing_sha
-            prc = await client.put(f"{API}/repos/{owner}/{repo}/contents/{file_path.lstrip('/')}", headers=_headers(), json=put_payload, timeout=30)
+            prc = await client.put(
+                f"{API}/repos/{owner}/{repo}/contents/{file_path.lstrip('/')}",
+                headers=_headers(),
+                json=put_payload,
+                timeout=30,
+            )
             if prc.status_code >= 400:
-                return {"configured": True, "status": "error", "message": f"File commit failed: {prc.status_code} {prc.text[:200]}", "branch": new_branch}
-            pr_payload = {"title": pr_title, "head": new_branch, "base": base_branch, "body": pr_body[:60000]}
-            prr = await client.post(f"{API}/repos/{owner}/{repo}/pulls", headers=_headers(), json=pr_payload, timeout=30)
+                return {
+                    "configured": True,
+                    "status": "error",
+                    "message": f"File commit failed: {prc.status_code} {prc.text[:200]}",
+                    "branch": new_branch,
+                }
+            pr_payload = {
+                "title": pr_title,
+                "head": new_branch,
+                "base": base_branch,
+                "body": pr_body[:60000],
+            }
+            prr = await client.post(
+                f"{API}/repos/{owner}/{repo}/pulls", headers=_headers(), json=pr_payload, timeout=30
+            )
             if prr.status_code >= 400:
-                return {"configured": True, "status": "error", "message": f"PR create failed: {prr.status_code} {prr.text[:200]}", "branch": new_branch}
+                return {
+                    "configured": True,
+                    "status": "error",
+                    "message": f"PR create failed: {prr.status_code} {prr.text[:200]}",
+                    "branch": new_branch,
+                }
             pr = prr.json()
-            return {"configured": True, "status": "created", "branch": new_branch, "pr_number": pr.get('number'), "pr_url": pr.get('html_url')}
+            return {
+                "configured": True,
+                "status": "created",
+                "branch": new_branch,
+                "pr_number": pr.get("number"),
+                "pr_url": pr.get("html_url"),
+            }
         except Exception as e:
             return {"configured": True, "status": "error", "message": str(e)[:300]}

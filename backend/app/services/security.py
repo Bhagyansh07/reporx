@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 from sqlalchemy import case, delete, select, text
@@ -362,7 +365,9 @@ def _normalize_finding_path(path: str | None, root: Path | None) -> str | None:
     return raw or None
 
 
-def _drafts_from_scanner_outcomes(outcomes: list[object], *, root: Path | None = None) -> list[FindingDraft]:
+def _drafts_from_scanner_outcomes(
+    outcomes: list[object], *, root: Path | None = None
+) -> list[FindingDraft]:
     drafts: list[FindingDraft] = []
     for outcome in outcomes:
         for item in getattr(outcome, "findings", None) or []:
@@ -375,7 +380,9 @@ def _drafts_from_scanner_outcomes(outcomes: list[object], *, root: Path | None =
             snippet_raw = item.get("snippet")
             snippet = redact(str(snippet_raw))[:240] if snippet_raw else None
             # never leak secrets in snippets
-            if snippet and any(tok in snippet.lower() for tok in ["api_key", "secret", "token", "password"]):
+            if snippet and any(
+                tok in snippet.lower() for tok in ["api_key", "secret", "token", "password"]
+            ):
                 snippet = "[REDACTED]"
             drafts.append(
                 FindingDraft(
@@ -383,7 +390,9 @@ def _drafts_from_scanner_outcomes(outcomes: list[object], *, root: Path | None =
                     severity=str(item.get("severity") or "info"),
                     rule=str(item.get("rule") or "rule"),
                     file=path,
-                    line=int(line) if isinstance(line, int) or (isinstance(line, str) and line.isdigit()) else None,
+                    line=int(line)
+                    if isinstance(line, int) or (isinstance(line, str) and line.isdigit())
+                    else None,
                     snippet=snippet,
                     message=message,
                     node_key=_node_for_path(path or ""),
@@ -418,7 +427,11 @@ async def scan_run(
     record = await _latest_import(session, tenant_id=tenant_id, project_id=run.project_id)
     policy = await get_policy(session, tenant_id=tenant_id)
     scan_policy = policy.get("scan_policy") or {}
-    block_severities = {str(s).lower() for s in (scan_policy.get("block_severities") or ["critical","high"]) if str(s).lower() in SEVERITY_RANK}
+    block_severities = {
+        str(s).lower()
+        for s in (scan_policy.get("block_severities") or ["critical", "high"])
+        if str(s).lower() in SEVERITY_RANK
+    }
     allow_unavailable = bool(scan_policy.get("allow_unavailable", False))
 
     drafts: list[FindingDraft] = []
@@ -478,7 +491,18 @@ async def scan_run(
         pass
     duration_ms = max(1, int((time.perf_counter() - started) * 1000))
 
-    snapshot = [{"scanner": d.scanner, "severity": d.severity, "rule": d.rule, "file": d.file, "line": d.line, "message": d.message[:300], "node_key": d.node_key} for d in drafts]
+    snapshot = [
+        {
+            "scanner": d.scanner,
+            "severity": d.severity,
+            "rule": d.rule,
+            "file": d.file,
+            "line": d.line,
+            "message": d.message[:300],
+            "node_key": d.node_key,
+        }
+        for d in drafts
+    ]
     scan = Scan(
         id=uuid.uuid4(),
         tenant_id=tenant_id,
@@ -489,7 +513,11 @@ async def scan_run(
         medium=medium,
         low=low,
         duration_ms=duration_ms,
-        meta={"snapshot": snapshot, "block_severities": sorted(block_severities), "max_findings": max_findings},
+        meta={
+            "snapshot": snapshot,
+            "block_severities": sorted(block_severities),
+            "max_findings": max_findings,
+        },
     )
     session.add(scan)
 
@@ -510,22 +538,39 @@ async def scan_run(
         {"name": "gitleaks-import", "status": "ran", "mode": "import-metadata", "real": True},
     ]
     for outcome in scanner_outcomes:
-        scanner_statuses.append({
-            "name": getattr(outcome, "name", "scanner"),
-            "status": getattr(outcome, "status", "unknown"),
-            "mode": getattr(outcome, "mode", ""),
-            "reason": getattr(outcome, "reason", None),
-            "real": bool(getattr(outcome, "real", False)),
-            "findings": len(getattr(outcome, "findings", None) or []),
-        })
+        scanner_statuses.append(
+            {
+                "name": getattr(outcome, "name", "scanner"),
+                "status": getattr(outcome, "status", "unknown"),
+                "mode": getattr(outcome, "mode", ""),
+                "reason": getattr(outcome, "reason", None),
+                "real": bool(getattr(outcome, "real", False)),
+                "findings": len(getattr(outcome, "findings", None) or []),
+            }
+        )
     # Ensure required names are present for UI/reporting.
     present = {s["name"] for s in scanner_statuses}
     for name in ("semgrep", "trivy", "osv-scanner", "gitleaks"):
         if name not in present:
-            scanner_statuses.append({"name": name, "status": "not_run", "reason": "binary not configured", "real": False})
+            scanner_statuses.append(
+                {
+                    "name": name,
+                    "status": "not_run",
+                    "reason": "binary not configured",
+                    "real": False,
+                }
+            )
 
-    external_real_ran = any(s.get("real") and s.get("status") == "ran" and s.get("name") in {"semgrep","gitleaks","trivy","osv-scanner"} for s in scanner_statuses)
-    local_checks_ran = any(s.get("status") == "ran" and s.get("name") in {"builtin-sast","gitleaks-import"} for s in scanner_statuses)
+    external_real_ran = any(
+        s.get("real")
+        and s.get("status") == "ran"
+        and s.get("name") in {"semgrep", "gitleaks", "trivy", "osv-scanner"}
+        for s in scanner_statuses
+    )
+    local_checks_ran = any(
+        s.get("status") == "ran" and s.get("name") in {"builtin-sast", "gitleaks-import"}
+        for s in scanner_statuses
+    )
     if gate is not None:
         gate.output = (
             f"{len(drafts)} findings: {critical} critical, {high} high, {medium} medium, {low} low."
@@ -547,10 +592,10 @@ async def scan_run(
         if not blocked:
             gate.status = "passed"
             gate.detail = (
-                "Security scan completed (external scanner evidence + local rules)." if external_real_ran
+                "Security scan completed (external scanner evidence + local rules)."
+                if external_real_ran
                 else "Security scan completed (local rules/import metadata). External scanners not configured."
             )
-
 
     if blocked:
         run.status = "failed"
@@ -558,8 +603,9 @@ async def scan_run(
         run.finished_at = run.finished_at or _utcnow()
         if gate is not None:
             gate.status = "failed"
-            gate.detail = "Blocking security findings detected. Resolve or accept risk before proceeding."
-
+            gate.detail = (
+                "Blocking security findings detected. Resolve or accept risk before proceeding."
+            )
 
     await session.flush()
     await append_event(
@@ -655,7 +701,11 @@ def _suggest_replacement(line: str, rule: str, message: str) -> str | None:
     if "subprocess" in s and "shell=True" in s:
         return s.replace("shell=True", "shell=False")
     if "pickle.load" in s:
-        return "# UNSAFE_PICKLE_LOAD_REMOVED: use a safe format (json) instead\n" + (" " * (len(s) - len(s.lstrip()))) + "raise ValueError('Unsafe pickle deserialization disabled; use JSON')"
+        return (
+            "# UNSAFE_PICKLE_LOAD_REMOVED: use a safe format (json) instead\n"
+            + (" " * (len(s) - len(s.lstrip())))
+            + "raise ValueError('Unsafe pickle deserialization disabled; use JSON')"
+        )
     if "yaml.load" in s and "safe_load" not in s:
         return s.replace("yaml.load(", "yaml.safe_load(")
     if "verify=false" in s.lower():
@@ -663,8 +713,10 @@ def _suggest_replacement(line: str, rule: str, message: str) -> str | None:
     if "md5(" in s.lower() or "sha1(" in s.lower():
         return s.replace("md5(", "sha256(").replace("sha1(", "sha256(")
     if "secret" in low or "gitleaks" in low or "api_key" in low or "token" in low:
-        indent = s[:len(s)-len(s.lstrip())]
-        return indent + "# REDACTED_SECRET: move this value to an environment variable/secret manager"
+        indent = s[: len(s) - len(s.lstrip())]
+        return (
+            indent + "# REDACTED_SECRET: move this value to an environment variable/secret manager"
+        )
     return None
 
 
@@ -689,7 +741,9 @@ def build_guided_fix_plan(*, finding: SecurityFinding, file_text: str | None) ->
         "diff": None,
     }
     if not finding.file or file_text is None:
-        plan["message"] = "Guided fix plan generated, but source file content was not available from latest import. No code changed."
+        plan["message"] = (
+            "Guided fix plan generated, but source file content was not available from latest import. No code changed."
+        )
         plan["limitations"] = ["Source file not available; diff not generated."]
         return plan
     lines = file_text.splitlines()
@@ -697,25 +751,41 @@ def build_guided_fix_plan(*, finding: SecurityFinding, file_text: str | None) ->
     if idx is None or idx >= len(lines):
         # try to locate by rule/message token
         needle = (finding.rule or "").split("/")[-1].split(":")[-1]
-        idx = next((i for i,l in enumerate(lines) if needle and needle.lower() in l.lower()), None)
+        idx = next(
+            (
+                i
+                for i, line_text in enumerate(lines)
+                if needle and needle.lower() in line_text.lower()
+            ),
+            None,
+        )
     if idx is None:
-        plan["limitations"] = ["Could not locate target line in imported source; diff not generated."]
+        plan["limitations"] = [
+            "Could not locate target line in imported source; diff not generated."
+        ]
         plan["simulated"] = True
         return plan
     before = lines[idx]
     after = _suggest_replacement(before, finding.rule or "", finding.message or "")
     if after is None:
-        indent = before[:len(before)-len(before.lstrip())]
-        after = indent + f"# TODO: safely remediate {finding.rule or 'finding'} - {finding.message[:120]}"
+        indent = before[: len(before) - len(before.lstrip())]
+        after = (
+            indent
+            + f"# TODO: safely remediate {finding.rule or 'finding'} - {finding.message[:120]}"
+        )
         plan["simulated"] = True
-        plan["message"] += " Suggestion is generic because no safe deterministic rewrite rule matched."
-    diff = "\n".join([
-        f"--- a/{finding.file}",
-        f"+++ b/{finding.file}",
-        "@@",
-        f"-{before}",
-        f"+{after}",
-    ])
+        plan["message"] += (
+            " Suggestion is generic because no safe deterministic rewrite rule matched."
+        )
+    diff = "\n".join(
+        [
+            f"--- a/{finding.file}",
+            f"+++ b/{finding.file}",
+            "@@",
+            f"-{before}",
+            f"+{after}",
+        ]
+    )
     plan["diff"] = diff
     plan["suggested_patch"]["before"] = before
     plan["suggested_patch"]["after"] = after
@@ -737,15 +807,27 @@ def _safe_test_command(cmd: str | None) -> list[str] | None:
     return allowed.get(cmd.strip())
 
 
-def apply_guided_fix_to_copy(*, source_dir: Path, finding: SecurityFinding, file_text: str, run_tests_cmd: str | None = None) -> dict:
+def apply_guided_fix_to_copy(
+    *, source_dir: Path, finding: SecurityFinding, file_text: str, run_tests_cmd: str | None = None
+) -> dict:
     plan = build_guided_fix_plan(finding=finding, file_text=file_text)
     if not plan.get("diff") or not finding.file:
-        return {**plan, "status": "unavailable", "applied": False, "message": "No safe deterministic patch could be generated; nothing applied."}
+        return {
+            **plan,
+            "status": "unavailable",
+            "applied": False,
+            "message": "No safe deterministic patch could be generated; nothing applied.",
+        }
     before = (plan.get("suggested_patch") or {}).get("before")
     after = (plan.get("suggested_patch") or {}).get("after")
     line_no = (plan.get("suggested_patch") or {}).get("line")
     if before is None or after is None or not isinstance(line_no, int):
-        return {**plan, "status": "unavailable", "applied": False, "message": "Patch plan incomplete; nothing applied."}
+        return {
+            **plan,
+            "status": "unavailable",
+            "applied": False,
+            "message": "Patch plan incomplete; nothing applied.",
+        }
 
     tmp_root = Path(tempfile.mkdtemp(prefix="reporx-fix-"))
     work = tmp_root / "work"
@@ -753,32 +835,70 @@ def apply_guided_fix_to_copy(*, source_dir: Path, finding: SecurityFinding, file
     target = work / Path(finding.file)
     if not target.exists():
         shutil.rmtree(tmp_root, ignore_errors=True)
-        return {**plan, "status": "unavailable", "applied": False, "message": "Target file not found in isolated copy; nothing applied."}
+        return {
+            **plan,
+            "status": "unavailable",
+            "applied": False,
+            "message": "Target file not found in isolated copy; nothing applied.",
+        }
 
     original = target.read_text(encoding="utf-8", errors="replace").splitlines()
     idx = line_no - 1
     if idx < 0 or idx >= len(original) or original[idx] != before:
         # try to locate exact before line
-        matches = [i for i,l in enumerate(original) if l == before]
+        matches = [i for i, line in enumerate(original) if line == before]
         if len(matches) == 1:
             idx = matches[0]
         else:
             shutil.rmtree(tmp_root, ignore_errors=True)
-            return {**plan, "status": "unavailable", "applied": False, "message": "Target line changed/unmatched in isolated copy; nothing applied."}
+            return {
+                **plan,
+                "status": "unavailable",
+                "applied": False,
+                "message": "Target line changed/unmatched in isolated copy; nothing applied.",
+            }
     original[idx] = after
-    target.write_text("\n".join(original) + ("\n" if file_text.endswith("\n") else ""), encoding="utf-8")
+    target.write_text(
+        "\n".join(original) + ("\n" if file_text.endswith("\n") else ""), encoding="utf-8"
+    )
 
-    test_result = {"ran": False, "command": run_tests_cmd, "passed": None, "output": None, "note": "Tests not requested."}
+    test_result = {
+        "ran": False,
+        "command": run_tests_cmd,
+        "passed": None,
+        "output": None,
+        "note": "Tests not requested.",
+    }
     cmd = _safe_test_command(run_tests_cmd)
     if run_tests_cmd and not cmd:
-        test_result = {"ran": False, "command": run_tests_cmd, "passed": None, "output": None, "note": "Test command not in allowlist; not executed."}
+        test_result = {
+            "ran": False,
+            "command": run_tests_cmd,
+            "passed": None,
+            "output": None,
+            "note": "Test command not in allowlist; not executed.",
+        }
     elif cmd:
         try:
-            proc = subprocess.run(cmd, cwd=str(work), capture_output=True, text=True, timeout=120, shell=False)
+            proc = subprocess.run(  # noqa: S603
+                cmd, cwd=str(work), capture_output=True, text=True, timeout=120, shell=False
+            )
             out = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-4000:]
-            test_result = {"ran": True, "command": run_tests_cmd, "passed": proc.returncode == 0, "exit_code": proc.returncode, "output": out}
+            test_result = {
+                "ran": True,
+                "command": run_tests_cmd,
+                "passed": proc.returncode == 0,
+                "exit_code": proc.returncode,
+                "output": out,
+            }
         except Exception as e:
-            test_result = {"ran": False, "command": run_tests_cmd, "passed": None, "output": str(e)[:1000], "note": "Test execution failed to start/complete."}
+            test_result = {
+                "ran": False,
+                "command": run_tests_cmd,
+                "passed": None,
+                "output": str(e)[:1000],
+                "note": "Test execution failed to start/complete.",
+            }
 
     # rescan isolated copy using real scanner adapters
     scan_outcomes = []
@@ -796,7 +916,16 @@ def apply_guided_fix_to_copy(*, source_dir: Path, finding: SecurityFinding, file
         "target": "isolated_copy",
         "findings_total": len(drafts),
         "same_rule_remaining": len(same_rule_remaining),
-        "scanners": [{"name": o.name, "status": o.status, "real": o.real, "reason": o.reason, "findings": len(o.findings or [])} for o in scan_outcomes],
+        "scanners": [
+            {
+                "name": o.name,
+                "status": o.status,
+                "real": o.real,
+                "reason": o.reason,
+                "findings": len(o.findings or []),
+            }
+            for o in scan_outcomes
+        ],
         "error": rescan_error,
         "note": "Rescan ran on an isolated temp copy (not the original import). External scanners depend on installed binaries/config.",
     }
@@ -1210,26 +1339,58 @@ __all__ = [
 
 
 async def list_scans(session: AsyncSession, *, tenant_id: UUID, run_id: UUID) -> list[Scan]:
-    rows = (await session.execute(
-        select(Scan).where(Scan.tenant_id == tenant_id, Scan.run_id == run_id).order_by(Scan.created_at.desc()).limit(20)
-    )).scalars().all()
+    rows = (
+        (
+            await session.execute(
+                select(Scan)
+                .where(Scan.tenant_id == tenant_id, Scan.run_id == run_id)
+                .order_by(Scan.created_at.desc())
+                .limit(20)
+            )
+        )
+        .scalars()
+        .all()
+    )
     return list(rows)
 
 
 def _finding_key(f: SecurityFinding) -> tuple[str, str, str, int | None]:
-    return (f.scanner or '', f.rule or '', f.file or '', f.line)
+    return (f.scanner or "", f.rule or "", f.file or "", f.line)
 
 
 def _snap_key(item: dict) -> tuple:
-    return (str(item.get('scanner') or ''), str(item.get('rule') or ''), str(item.get('file') or ''), item.get('line'), str(item.get('severity') or ''))
+    return (
+        str(item.get("scanner") or ""),
+        str(item.get("rule") or ""),
+        str(item.get("file") or ""),
+        item.get("line"),
+        str(item.get("severity") or ""),
+    )
 
-async def compare_scans(session: AsyncSession, *, tenant_id: UUID, run_id: UUID) -> dict[str, object]:
+
+async def compare_scans(
+    session: AsyncSession, *, tenant_id: UUID, run_id: UUID
+) -> dict[str, object]:
     scans = await list_scans(session, tenant_id=tenant_id, run_id=run_id)
     if len(scans) < 2:
-        return {"run_id": str(run_id), "status": "insufficient_history", "baseline_scan_id": str(scans[0].id) if scans else None, "current_scan_id": str(scans[0].id) if scans else None, "new": [], "resolved": [], "recurring": [], "summary": {"new":0,"resolved":0,"recurring":0,"unchanged":0}, "note": "Need at least two scans for baseline comparison."}
+        return {
+            "run_id": str(run_id),
+            "status": "insufficient_history",
+            "baseline_scan_id": str(scans[0].id) if scans else None,
+            "current_scan_id": str(scans[0].id) if scans else None,
+            "new": [],
+            "resolved": [],
+            "recurring": [],
+            "summary": {"new": 0, "resolved": 0, "recurring": 0, "unchanged": 0},
+            "note": "Need at least two scans for baseline comparison.",
+        }
     current, baseline = scans[0], scans[1]
-    cur_snap = ((current.meta or {}).get('snapshot') or []) if isinstance(current.meta, dict) else []
-    base_snap = ((baseline.meta or {}).get('snapshot') or []) if isinstance(baseline.meta, dict) else []
+    cur_snap = (
+        ((current.meta or {}).get("snapshot") or []) if isinstance(current.meta, dict) else []
+    )
+    base_snap = (
+        ((baseline.meta or {}).get("snapshot") or []) if isinstance(baseline.meta, dict) else []
+    )
     if cur_snap and base_snap:
         cur_map = {_snap_key(x): x for x in cur_snap if isinstance(x, dict)}
         base_map = {_snap_key(x): x for x in base_snap if isinstance(x, dict)}
@@ -1241,19 +1402,49 @@ async def compare_scans(session: AsyncSession, *, tenant_id: UUID, run_id: UUID)
             "status": "snapshot_diff",
             "baseline_scan_id": str(baseline.id),
             "current_scan_id": str(current.id),
-            "baseline": {"critical": baseline.critical, "high": baseline.high, "medium": baseline.medium, "low": baseline.low, "created_at": baseline.created_at.isoformat()},
-            "current": {"critical": current.critical, "high": current.high, "medium": current.medium, "low": current.low, "created_at": current.created_at.isoformat()},
+            "baseline": {
+                "critical": baseline.critical,
+                "high": baseline.high,
+                "medium": baseline.medium,
+                "low": baseline.low,
+                "created_at": baseline.created_at.isoformat(),
+            },
+            "current": {
+                "critical": current.critical,
+                "high": current.high,
+                "medium": current.medium,
+                "low": current.low,
+                "created_at": current.created_at.isoformat(),
+            },
             "new": new[:200],
             "resolved": resolved[:200],
             "recurring": recurring[:200],
-            "summary": {"new": len(new), "resolved": len(resolved), "recurring": len(recurring), "unchanged": len(recurring)},
-            "limitations": ["Diff uses stored per-scan finding snapshots (rule/file/line/severity). Line shifts can appear as resolved+new."],
+            "summary": {
+                "new": len(new),
+                "resolved": len(resolved),
+                "recurring": len(recurring),
+                "unchanged": len(recurring),
+            },
+            "limitations": [
+                "Diff uses stored per-scan finding snapshots (rule/file/line/severity). Line shifts can appear as resolved+new."
+            ],
         }
     # fallback for older scans without snapshots
     summary = {
-        "new": max(0, (current.critical+current.high+current.medium+current.low) - (baseline.critical+baseline.high+baseline.medium+baseline.low)),
-        "resolved": max(0, (baseline.critical+baseline.high+baseline.medium+baseline.low) - (current.critical+current.high+current.medium+current.low)),
-        "recurring": min(current.critical+current.high+current.medium+current.low, baseline.critical+baseline.high+baseline.medium+baseline.low),
+        "new": max(
+            0,
+            (current.critical + current.high + current.medium + current.low)
+            - (baseline.critical + baseline.high + baseline.medium + baseline.low),
+        ),
+        "resolved": max(
+            0,
+            (baseline.critical + baseline.high + baseline.medium + baseline.low)
+            - (current.critical + current.high + current.medium + current.low),
+        ),
+        "recurring": min(
+            current.critical + current.high + current.medium + current.low,
+            baseline.critical + baseline.high + baseline.medium + baseline.low,
+        ),
         "unchanged": 0,
     }
     return {
@@ -1261,8 +1452,20 @@ async def compare_scans(session: AsyncSession, *, tenant_id: UUID, run_id: UUID)
         "status": "heuristic_count_diff",
         "baseline_scan_id": str(baseline.id),
         "current_scan_id": str(current.id),
-        "baseline": {"critical": baseline.critical, "high": baseline.high, "medium": baseline.medium, "low": baseline.low, "created_at": baseline.created_at.isoformat()},
-        "current": {"critical": current.critical, "high": current.high, "medium": current.medium, "low": current.low, "created_at": current.created_at.isoformat()},
+        "baseline": {
+            "critical": baseline.critical,
+            "high": baseline.high,
+            "medium": baseline.medium,
+            "low": baseline.low,
+            "created_at": baseline.created_at.isoformat(),
+        },
+        "current": {
+            "critical": current.critical,
+            "high": current.high,
+            "medium": current.medium,
+            "low": current.low,
+            "created_at": current.created_at.isoformat(),
+        },
         "new": [],
         "resolved": [],
         "recurring": [],

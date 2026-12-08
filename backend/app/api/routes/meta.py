@@ -6,11 +6,12 @@ protection that this endpoint says is off (brain/22_EDGE_SECURITY_CLOUDFLARE.md)
 
 from __future__ import annotations
 
+from shutil import which
+
 from fastapi import APIRouter
 
 from app.core.config import get_settings
 from app.services.edge import bundle_storage_backend, edge_status
-from shutil import which
 
 router = APIRouter()
 
@@ -50,9 +51,15 @@ async def meta_config() -> dict[str, object]:
             "rate_limits": settings.rate_limit_enabled,
         },
         "auth": {
-            "provider": "supabase" if (settings.supabase_url and settings.supabase_anon_key) else "demo",
-            "supabase_url": settings.supabase_url if (settings.supabase_url and settings.supabase_anon_key) else None,
-            "supabase_anon_key": settings.supabase_anon_key if (settings.supabase_url and settings.supabase_anon_key) else None,
+            "provider": "supabase"
+            if (settings.supabase_url and settings.supabase_anon_key)
+            else "demo",
+            "supabase_url": settings.supabase_url
+            if (settings.supabase_url and settings.supabase_anon_key)
+            else None,
+            "supabase_anon_key": settings.supabase_anon_key
+            if (settings.supabase_url and settings.supabase_anon_key)
+            else None,
             "demo_mode": settings.demo_mode,
         },
         "providers": {
@@ -68,7 +75,9 @@ async def meta_config() -> dict[str, object]:
             "semgrep": bool(which("semgrep") or settings.semgrep_path),
             "trivy": bool(which("trivy") or which("docker")),
             "osv_scanner": bool(which("osv-scanner")),
-            "trivy_mode": "binary" if which("trivy") else ("docker" if which("docker") else "not_configured"),
+            "trivy_mode": "binary"
+            if which("trivy")
+            else ("docker" if which("docker") else "not_configured"),
         },
         "limits": {
             "requests_per_minute": settings.rate_limit_per_minute,

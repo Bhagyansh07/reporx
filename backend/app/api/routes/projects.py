@@ -5,11 +5,11 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter
+from pydantic import BaseModel, Field
 
 from app.api.deps import DbSession, EditorPrincipal, OwnerPrincipal, ViewerPrincipal
 from app.core.errors import ApiError
 from app.schemas.projects import DeleteOut, ProjectCreateIn, ProjectOut, ProjectPatchIn
-from app.services.sbom import build_sbom
 from app.services.ai_review import ai_review
 from app.services.intelligence import project_intelligence
 from app.services.projects import (
@@ -19,8 +19,15 @@ from app.services.projects import (
     list_projects,
     update_project,
 )
+from app.services.sbom import build_sbom
 
 router = APIRouter()
+
+
+class AIReviewIn(BaseModel):
+    question: str = Field(min_length=3, max_length=4000)
+    provider_mode: str = Field(default="auto")
+
 
 _NO_DB = "Projects require a configured database."
 
@@ -121,13 +128,6 @@ async def project_intel(
     return await project_intelligence(session, tenant_id=principal.tenant_id, project_id=project_id)
 
 
-from pydantic import BaseModel, Field
-
-class AIReviewIn(BaseModel):
-    question: str = Field(min_length=3, max_length=4000)
-    provider_mode: str = Field(default='auto')
-
-
 @router.post("/projects/{project_id}/ai-review")
 async def project_ai_review(
     project_id: UUID,
@@ -137,4 +137,10 @@ async def project_ai_review(
 ):
     _require_db(session)
     await get_project(session, tenant_id=principal.tenant_id, project_id=project_id)
-    return await ai_review(session, tenant_id=principal.tenant_id, project_id=project_id, question=payload.question, provider_mode=payload.provider_mode)
+    return await ai_review(
+        session,
+        tenant_id=principal.tenant_id,
+        project_id=project_id,
+        question=payload.question,
+        provider_mode=payload.provider_mode,
+    )

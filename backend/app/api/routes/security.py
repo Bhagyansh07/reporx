@@ -15,13 +15,14 @@ from app.api.deps import (
     OwnerPrincipal,
     ViewerPrincipal,
 )
-from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.schemas.security import (
     DependencyVerdictOut,
     DepsCheckIn,
     FindingDetailOut,
     FindingOut,
+    FindingStatusOut,
+    FindingStatusPatchIn,
     FixPromptOut,
     IsolationCheckOut,
     PolicyOut,
@@ -29,19 +30,19 @@ from app.schemas.security import (
     PolicyUpdateOut,
     RlsTestIn,
     RlsTestOut,
+    ScanHistoryOut,
     ScanIn,
     ScanOut,
-    FindingStatusPatchIn,
-    FindingStatusOut,
-    ScanHistoryOut,
 )
+from app.services import jobs as jobs_service
+from app.services.runs import get_run
 from app.services.security import (
-    compare_scans,
     DEFAULT_APPROVAL_RULES,
     DEFAULT_EGRESS_ALLOWLIST,
     DEFAULT_SCAN_POLICY,
     build_fix_prompt,
     check_dependencies,
+    compare_scans,
     ensure_fix_prompt,
     finding_counts,
     get_finding,
@@ -51,7 +52,6 @@ from app.services.security import (
     scan_run,
     update_policy,
 )
-from app.services import jobs as jobs_service
 
 router = APIRouter()
 
@@ -123,29 +123,41 @@ async def create_scan_job(
     # Async scan job (best-effort, in-process). Not durable across restarts.
     _require_db(session)
     from app.db.session import get_session_factory
-    job = await jobs_service.create_job(tenant_id=principal.tenant_id, kind='security_scan', run_id=run_id, payload={'scope': payload.normalized_scope})
+
+    job = await jobs_service.create_job(
+        tenant_id=principal.tenant_id,
+        kind="security_scan",
+        run_id=run_id,
+        payload={"scope": payload.normalized_scope},
+    )
 
     async def _run():
         factory = get_session_factory()
         async with factory() as db:
-            scan_record, findings, blocked, scanners = await scan_run(db, tenant_id=principal.tenant_id, run_id=run_id, scope=payload.normalized_scope)
+            scan_record, findings, blocked, scanners = await scan_run(
+                db, tenant_id=principal.tenant_id, run_id=run_id, scope=payload.normalized_scope
+            )
             counts = finding_counts(findings)
             # if cancelled while running, do not commit scan results
             cur = await jobs_service.get_job(job.id, tenant_id=principal.tenant_id)
             if cur and cur.cancel_requested:
                 await db.rollback()
-                return {'cancelled': True, 'run_id': str(run_id), 'note': 'Scan finished but cancellation was requested before commit; results were not committed.'}
+                return {
+                    "cancelled": True,
+                    "run_id": str(run_id),
+                    "note": "Scan finished but cancellation was requested before commit; results were not committed.",
+                }
             await db.commit()
             return {
-                'scan_id': str(scan_record.id),
-                'run_id': str(run_id),
-                'scope': scan_record.scope,
-                'status': scan_record.status,
-                'findings': len(findings),
-                'counts': counts,
-                'blocked': blocked,
-                'scanners': scanners,
-                'simulated': not any(s.get('real') and s.get('status') == 'ran' for s in scanners),
+                "scan_id": str(scan_record.id),
+                "run_id": str(run_id),
+                "scope": scan_record.scope,
+                "status": scan_record.status,
+                "findings": len(findings),
+                "counts": counts,
+                "blocked": blocked,
+                "scanners": scanners,
+                "simulated": not any(s.get("real") and s.get("status") == "ran" for s in scanners),
             }
 
     async def _runner():
@@ -155,60 +167,80 @@ async def create_scan_job(
     return jobs_service.to_dict(job)
 
 
-@router.get('/security/scan-jobs/{job_id}')
+@router.get("/security/scan-jobs/{job_id}")
 async def get_scan_job(job_id: UUID, session: DbSession, principal: ViewerPrincipal):
     _require_db(session)
     job = await jobs_service.get_job(job_id, tenant_id=principal.tenant_id)
     if job is None:
-        raise ApiError('NOT_FOUND', 'Scan job not found.', 404)
+        raise ApiError("NOT_FOUND", "Scan job not found.", 404)
     return jobs_service.to_dict(job)
 
 
-@router.post('/security/scan-jobs/{job_id}/cancel')
+@router.post("/security/scan-jobs/{job_id}/cancel")
 async def cancel_scan_job(job_id: UUID, session: DbSession, principal: EditorPrincipal):
     _require_db(session)
     job = await jobs_service.request_cancel(job_id, tenant_id=principal.tenant_id)
     if job is None:
-        raise ApiError('NOT_FOUND', 'Scan job not found.', 404)
+        raise ApiError("NOT_FOUND", "Scan job not found.", 404)
     return jobs_service.to_dict(job)
 
 
-@router.post('/security/scan-jobs/{job_id}/retry', status_code=202)
-async def retry_scan_job(job_id: UUID, background: BackgroundTasks, session: DbSession, principal: EditorPrincipal):
+@router.post("/security/scan-jobs/{job_id}/retry", status_code=202)
+async def retry_scan_job(
+    job_id: UUID, background: BackgroundTasks, session: DbSession, principal: EditorPrincipal
+):
     _require_db(session)
     old = await jobs_service.get_job(job_id, tenant_id=principal.tenant_id)
     if old is None:
-        raise ApiError('NOT_FOUND', 'Scan job not found.', 404)
-    if old.status not in ('failed', 'cancelled', 'completed'):
-        raise ApiError('CONFLICT', f'Job is {old.status}; cannot retry now.', 409)
+        raise ApiError("NOT_FOUND", "Scan job not found.", 404)
+    if old.status not in ("failed", "cancelled", "completed"):
+        raise ApiError("CONFLICT", f"Job is {old.status}; cannot retry now.", 409)
     from app.db.session import get_session_factory
-    new_job = await jobs_service.create_job(tenant_id=principal.tenant_id, kind=old.kind, run_id=old.run_id, payload=old.payload or {})
 
-    scope = (old.payload or {}).get('scope', 'full')
-    if scope in ('run', 'workspace'):
-        scope = 'full'
+    new_job = await jobs_service.create_job(
+        tenant_id=principal.tenant_id, kind=old.kind, run_id=old.run_id, payload=old.payload or {}
+    )
+
+    scope = (old.payload or {}).get("scope", "full")
+    if scope in ("run", "workspace"):
+        scope = "full"
+
     async def _run():
         factory = get_session_factory()
         async with factory() as db:
             run_id = old.run_id
             if run_id is None:
-                raise RuntimeError('Original job has no run_id')
-            scan_record, findings, blocked, scanners = await scan_run(db, tenant_id=principal.tenant_id, run_id=run_id, scope=scope)
+                raise RuntimeError("Original job has no run_id")
+            scan_record, findings, blocked, scanners = await scan_run(
+                db, tenant_id=principal.tenant_id, run_id=run_id, scope=scope
+            )
             counts = finding_counts(findings)
             cur = await jobs_service.get_job(new_job.id, tenant_id=principal.tenant_id)
             if cur and cur.cancel_requested:
                 await db.rollback()
-                return {'cancelled': True, 'run_id': str(run_id), 'note': 'Scan finished but cancellation was requested before commit; results were not committed.'}
+                return {
+                    "cancelled": True,
+                    "run_id": str(run_id),
+                    "note": "Scan finished but cancellation was requested before commit; results were not committed.",
+                }
             await db.commit()
-            return {'scan_id': str(scan_record.id), 'run_id': str(run_id), 'scope': scan_record.scope, 'status': scan_record.status, 'findings': len(findings), 'counts': counts, 'blocked': blocked, 'scanners': scanners, 'simulated': not any(s.get('real') and s.get('status') == 'ran' for s in scanners)}
+            return {
+                "scan_id": str(scan_record.id),
+                "run_id": str(run_id),
+                "scope": scan_record.scope,
+                "status": scan_record.status,
+                "findings": len(findings),
+                "counts": counts,
+                "blocked": blocked,
+                "scanners": scanners,
+                "simulated": not any(s.get("real") and s.get("status") == "ran" for s in scanners),
+            }
 
     async def _runner():
         await jobs_service.run_job(new_job.id, _run)
 
     background.add_task(_runner)
     return jobs_service.to_dict(new_job)
-
-
 
 
 @router.get("/runs/{run_id}/report")
@@ -227,38 +259,73 @@ async def export_report(
     if format == "json":
         return payload
     # simple honest HTML
-    rows = "".join(
-        f"<tr><td>{f['severity']}</td><td>{f['scanner']}</td><td>{f['rule']}</td><td>{(f.get('file') or '')}</td><td>{(f.get('line') or '')}</td><td>{f['message']}</td></tr>"
-        for f in items
-    ) or '<tr><td colspan="6">No findings recorded.</td></tr>'
+    rows = (
+        "".join(
+            f"<tr><td>{f['severity']}</td><td>{f['scanner']}</td><td>{f['rule']}</td><td>{(f.get('file') or '')}</td><td>{(f.get('line') or '')}</td><td>{f['message']}</td></tr>"
+            for f in items
+        )
+        or '<tr><td colspan="6">No findings recorded.</td></tr>'
+    )
     html = f"""<!doctype html><html><head><meta charset='utf-8'><title>RepoRx Report {run_id}</title>
     <style>body{{font-family:system-ui,Arial,sans-serif;margin:24px;color:#1f2937}} table{{border-collapse:collapse;width:100%}} th,td{{border:1px solid #ddd;padding:8px;font-size:13px;vertical-align:top}} th{{background:#f7f7f5;text-align:left}} .muted{{color:#6b7280}}</style></head>
     <body><h1>RepoRx Security Report</h1><p class='muted'>Run: {run_id}. Evidence-based export. Demo/local-rule scans may be labeled simulated; missing scanners are reported as not run.</p>
-    <p><strong>Findings:</strong> {len(items)} (critical {counts['critical']}, high {counts['high']}, medium {counts['medium']}, low {counts['low']}, info {counts['info']})</p>
+    <p><strong>Findings:</strong> {len(items)} (critical {counts["critical"]}, high {counts["high"]}, medium {counts["medium"]}, low {counts["low"]}, info {counts["info"]})</p>
     <table><thead><tr><th>Severity</th><th>Scanner</th><th>Rule</th><th>File</th><th>Line</th><th>Message</th></tr></thead><tbody>{rows}</tbody></table></body></html>"""
     if format == "pdf":
         try:
             from io import BytesIO
+
+            from fastapi.responses import Response
             from reportlab.lib.pagesizes import letter
             from reportlab.pdfgen import canvas
-            from fastapi.responses import Response
+
             buf = BytesIO()
             c = canvas.Canvas(buf, pagesize=letter)
             y = 750
-            c.setFont('Helvetica-Bold', 14); c.drawString(40, y, f"RepoRx Security Report {run_id}"); y -= 24
-            c.setFont('Helvetica', 10); c.drawString(40, y, f"Findings: {len(items)} critical={counts['critical']} high={counts['high']} medium={counts['medium']} low={counts['low']} info={counts['info']}"); y -= 18
+            c.setFont("Helvetica-Bold", 14)
+            c.drawString(40, y, f"RepoRx Security Report {run_id}")
+            y -= 24
+            c.setFont("Helvetica", 10)
+            c.drawString(
+                40,
+                y,
+                f"Findings: {len(items)} critical={counts['critical']} high={counts['high']} medium={counts['medium']} low={counts['low']} info={counts['info']}",
+            )
+            y -= 18
             for f in items[:120]:
-                line = f"- [{f['severity']}] {f['rule']} {(f.get('file') or '')}:{(f.get('line') or '')} {f['message']}"[:120]
-                c.drawString(40, y, line); y -= 14
+                line = f"- [{f['severity']}] {f['rule']} {(f.get('file') or '')}:{(f.get('line') or '')} {f['message']}"[
+                    :120
+                ]
+                c.drawString(40, y, line)
+                y -= 14
                 if y < 60:
-                    c.showPage(); y = 750; c.setFont('Helvetica', 10)
+                    c.showPage()
+                    y = 750
+                    c.setFont("Helvetica", 10)
             c.save()
-            return Response(content=buf.getvalue(), media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="reporx-report-{run_id}.pdf"'})
+            return Response(
+                content=buf.getvalue(),
+                media_type="application/pdf",
+                headers={"Content-Disposition": f'inline; filename="reporx-report-{run_id}.pdf"'},
+            )
         except Exception as e:
             from fastapi.responses import JSONResponse
-            return JSONResponse(status_code=503, content={'error': {'code': 'PDF_UNAVAILABLE', 'message': f'PDF export unavailable: {str(e)[:180]}. Use HTML/JSON export.', 'details': {}}})
+
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": {
+                        "code": "PDF_UNAVAILABLE",
+                        "message": f"PDF export unavailable: {str(e)[:180]}. Use HTML/JSON export.",
+                        "details": {},
+                    }
+                },
+            )
     from fastapi.responses import HTMLResponse
+
     return HTMLResponse(content=html)
+
+
 @router.get("/runs/{run_id}/security/findings/export")
 async def export_findings(
     run_id: UUID,
@@ -273,21 +340,54 @@ async def export_findings(
         sarif = {
             "version": "2.1.0",
             "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-            "runs": [{
-                "tool": {"driver": {"name": "RepoRx", "informationUri": "https://github.com/Bhagyansh07/reporx", "rules": []}},
-                "results": [
-                    {
-                        "ruleId": f["rule"],
-                        "level": {"critical":"error","high":"error","medium":"warning","low":"note","info":"note"}.get(str(f["severity"]),"warning"),
-                        "message": {"text": f["message"]},
-                        "locations": ([{"physicalLocation": {"artifactLocation": {"uri": f["file"]}, "region": {"startLine": f["line"]}}}] if f.get("file") else []),
-                        "properties": {"scanner": f["scanner"], "severity": f["severity"], "status": f["status"], "finding_id": f["id"]},
-                    } for f in items
-                ],
-            }],
+            "runs": [
+                {
+                    "tool": {
+                        "driver": {
+                            "name": "RepoRx",
+                            "informationUri": "https://github.com/Bhagyansh07/reporx",
+                            "rules": [],
+                        }
+                    },
+                    "results": [
+                        {
+                            "ruleId": f["rule"],
+                            "level": {
+                                "critical": "error",
+                                "high": "error",
+                                "medium": "warning",
+                                "low": "note",
+                                "info": "note",
+                            }.get(str(f["severity"]), "warning"),
+                            "message": {"text": f["message"]},
+                            "locations": (
+                                [
+                                    {
+                                        "physicalLocation": {
+                                            "artifactLocation": {"uri": f["file"]},
+                                            "region": {"startLine": f["line"]},
+                                        }
+                                    }
+                                ]
+                                if f.get("file")
+                                else []
+                            ),
+                            "properties": {
+                                "scanner": f["scanner"],
+                                "severity": f["severity"],
+                                "status": f["status"],
+                                "finding_id": f["id"],
+                            },
+                        }
+                        for f in items
+                    ],
+                }
+            ],
         }
         return sarif
     return {"run_id": str(run_id), "format": "json", "count": len(items), "findings": items}
+
+
 @router.get("/runs/{run_id}/security/findings", response_model=list[FindingOut])
 async def run_findings(
     run_id: UUID,
@@ -321,7 +421,6 @@ async def finding_detail(
     )
 
 
-
 @router.patch("/security/findings/{finding_id}", response_model=FindingStatusOut)
 async def patch_finding_status(
     finding_id: UUID,
@@ -334,10 +433,13 @@ async def patch_finding_status(
     finding.status = payload.status
     # store reason in fix_prompt field? no; append to message metadata via snippet? better keep message; for now store reason in fix_prompt prefix only if present
     if payload.reason:
-        finding.fix_prompt = ((finding.fix_prompt or "") + f"\n\n[status_reason]\n{payload.reason}").strip()
+        finding.fix_prompt = (
+            (finding.fix_prompt or "") + f"\n\n[status_reason]\n{payload.reason}"
+        ).strip()
     await db.flush()
-    return FindingStatusOut(id=finding.id, status=finding.status, reason=payload.reason, updated=True)
-
+    return FindingStatusOut(
+        id=finding.id, status=finding.status, reason=payload.reason, updated=True
+    )
 
 
 @router.get("/runs/{run_id}/security/compare")
@@ -358,8 +460,34 @@ async def scan_history(
 ):
     db = _require_db(session)
     from app.models.security import Scan
-    rows = (await db.execute(select(Scan).where(Scan.tenant_id == principal.tenant_id, Scan.run_id == run_id).order_by(Scan.created_at.desc()).limit(20))).scalars().all()
-    return [ScanHistoryOut(id=r.id, run_id=r.run_id, scope=r.scope, status=r.status, high=r.high, medium=r.medium, low=r.low, duration_ms=r.duration_ms, created_at=r.created_at) for r in rows]
+
+    rows = (
+        (
+            await db.execute(
+                select(Scan)
+                .where(Scan.tenant_id == principal.tenant_id, Scan.run_id == run_id)
+                .order_by(Scan.created_at.desc())
+                .limit(20)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        ScanHistoryOut(
+            id=r.id,
+            run_id=r.run_id,
+            scope=r.scope,
+            status=r.status,
+            high=r.high,
+            medium=r.medium,
+            low=r.low,
+            duration_ms=r.duration_ms,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
 
 @router.post("/security/findings/{finding_id}/fix-prompt", response_model=FixPromptOut)
 async def generate_fix_prompt(
@@ -373,6 +501,7 @@ async def generate_fix_prompt(
     _, files = build_fix_prompt(finding)
     return FixPromptOut(prompt=prompt, target_files=files)
 
+
 @router.post("/security/findings/{finding_id}/guided-fix")
 async def guided_fix_plan(
     finding_id: UUID,
@@ -383,15 +512,25 @@ async def guided_fix_plan(
 ):
     db = _require_db(session)
     finding = await get_finding(db, tenant_id=principal.tenant_id, finding_id=finding_id)
-    from app.services.security import build_guided_fix_plan as _build_guided_fix_plan, apply_guided_fix_to_copy
-    from app.services.imports import latest_import, get_import_file, import_dir
+    from app.services.imports import get_import_file, import_dir, latest_import
+    from app.services.security import apply_guided_fix_to_copy
+    from app.services.security import build_guided_fix_plan as _build_guided_fix_plan
+
     file_text = None
     imp = None
     if finding.file:
-        imp = await latest_import(db, tenant_id=principal.tenant_id, project_id=(await get_run(db, tenant_id=principal.tenant_id, run_id=finding.run_id)).project_id)
+        imp = await latest_import(
+            db,
+            tenant_id=principal.tenant_id,
+            project_id=(
+                await get_run(db, tenant_id=principal.tenant_id, run_id=finding.run_id)
+            ).project_id,
+        )
         if imp is not None:
             try:
-                got = await get_import_file(db, tenant_id=principal.tenant_id, import_id=imp.id, path=finding.file)
+                got = await get_import_file(
+                    db, tenant_id=principal.tenant_id, import_id=imp.id, path=finding.file
+                )
                 if not got.get("binary") and not got.get("truncated"):
                     file_text = str(got.get("content") or "")
             except Exception:
@@ -401,15 +540,26 @@ async def guided_fix_plan(
         return plan
     # explicit apply requested: only apply to isolated temp copy of latest import; never mutate original import.
     if imp is None:
-        return {**plan, "status": "unavailable", "applied": False, "message": "No imported source available; cannot apply fix."}
+        return {
+            **plan,
+            "status": "unavailable",
+            "applied": False,
+            "message": "No imported source available; cannot apply fix.",
+        }
     src = import_dir(principal.tenant_id, imp.id).resolve()
     if not src.exists():
-        return {**plan, "status": "unavailable", "applied": False, "message": "Imported source directory missing; cannot apply fix."}
-    result = apply_guided_fix_to_copy(source_dir=src, finding=finding, file_text=file_text or "", run_tests_cmd=run_tests)
+        return {
+            **plan,
+            "status": "unavailable",
+            "applied": False,
+            "message": "Imported source directory missing; cannot apply fix.",
+        }
+    result = apply_guided_fix_to_copy(
+        source_dir=src, finding=finding, file_text=file_text or "", run_tests_cmd=run_tests
+    )
     result["requires_approval"] = True
     result["approval_granted"] = True
     return result
-
 
 
 @router.post("/security/deps/check", response_model=list[DependencyVerdictOut])

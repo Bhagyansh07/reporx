@@ -25,17 +25,26 @@ def _require_db(session):
 
 
 @router.post("/runs/{run_id}/traces/ingest")
-async def ingest_traces(run_id: UUID, payload: dict[str, Any], session: DbSession, principal: EditorPrincipal):
+async def ingest_traces(
+    run_id: UUID, payload: dict[str, Any], session: DbSession, principal: EditorPrincipal
+):
     db = _require_db(session)
-    run = (await db.execute(select(Run).where(Run.tenant_id == principal.tenant_id, Run.id == run_id))).scalar_one_or_none()
+    run = (
+        await db.execute(select(Run).where(Run.tenant_id == principal.tenant_id, Run.id == run_id))
+    ).scalar_one_or_none()
     if run is None:
         raise ApiError("NOT_FOUND", "Run not found.", 404)
     spans = payload.get("spans") or payload.get("resourceSpans") or []
     normalized = []
-    if isinstance(spans, list) and spans and isinstance(spans[0], dict) and "scopeSpans" in spans[0]:
+    if (
+        isinstance(spans, list)
+        and spans
+        and isinstance(spans[0], dict)
+        and "scopeSpans" in spans[0]
+    ):
         for rs in spans:
-            for ss in (rs.get("scopeSpans") or []):
-                for sp in (ss.get("spans") or []):
+            for ss in rs.get("scopeSpans") or []:
+                for sp in ss.get("spans") or []:
                     normalized.append(sp)
     else:
         normalized = [s for s in spans if isinstance(s, dict)]
@@ -46,30 +55,34 @@ async def ingest_traces(run_id: UUID, payload: dict[str, Any], session: DbSessio
         span_id = str(sp.get("span_id") or sp.get("spanId") or uuid_hex())
         parent = sp.get("parent_span_id") or sp.get("parentSpanId")
         name = str(sp.get("operation") or sp.get("name") or "span")
-        service = str(sp.get("service") or ((sp.get("attributes") or {}).get("service.name")) or "app")
+        service = str(
+            sp.get("service") or ((sp.get("attributes") or {}).get("service.name")) or "app"
+        )
         duration_ms = int(sp.get("duration_ms") or sp.get("durationMs") or 0)
         status = str(sp.get("status") or ((sp.get("status") or {}).get("code")) or "ok")
         attrs = sp.get("attributes") if isinstance(sp.get("attributes"), dict) else {}
         started = datetime.now(UTC)
         st = sp.get("start_time_ms") or sp.get("startTimeUnixNano")
         if isinstance(st, int) and st > 10_000_000_000_000:
-            started = datetime.fromtimestamp(st/1_000_000_000, tz=UTC)
+            started = datetime.fromtimestamp(st / 1_000_000_000, tz=UTC)
         elif isinstance(st, int) and st > 0:
-            started = datetime.fromtimestamp(st/1000, tz=UTC)
-        db.add(Trace(
-            tenant_id=principal.tenant_id,
-            run_id=run_id,
-            trace_id=trace_id,
-            span_id=span_id,
-            parent_span_id=str(parent) if parent else None,
-            node_key=sp.get("node_key"),
-            service=service,
-            operation=name,
-            duration_ms=max(0, duration_ms),
-            status=status[:40],
-            attributes=attrs,
-            started_at=started,
-        ))
+            started = datetime.fromtimestamp(st / 1000, tz=UTC)
+        db.add(
+            Trace(
+                tenant_id=principal.tenant_id,
+                run_id=run_id,
+                trace_id=trace_id,
+                span_id=span_id,
+                parent_span_id=str(parent) if parent else None,
+                node_key=sp.get("node_key"),
+                service=service,
+                operation=name,
+                duration_ms=max(0, duration_ms),
+                status=status[:40],
+                attributes=attrs,
+                started_at=started,
+            )
+        )
         created += 1
     await db.flush()
     return {"run_id": str(run_id), "ingested": created, "simulated": False}
@@ -94,9 +107,18 @@ def _span_dict(t: Trace) -> dict[str, Any]:
 @router.get("/runs/{run_id}/traces")
 async def list_traces(run_id: UUID, session: DbSession, principal: ViewerPrincipal):
     db = _require_db(session)
-    rows = (await db.execute(
-        select(Trace).where(Trace.tenant_id == principal.tenant_id, Trace.run_id == run_id).order_by(Trace.started_at.asc()).limit(500)
-    )).scalars().all()
+    rows = (
+        (
+            await db.execute(
+                select(Trace)
+                .where(Trace.tenant_id == principal.tenant_id, Trace.run_id == run_id)
+                .order_by(Trace.started_at.asc())
+                .limit(500)
+            )
+        )
+        .scalars()
+        .all()
+    )
     return {
         "run_id": str(run_id),
         "count": len(rows),
@@ -109,9 +131,18 @@ async def list_traces(run_id: UUID, session: DbSession, principal: ViewerPrincip
 @router.get("/runs/{run_id}/traces/summary")
 async def trace_summary(run_id: UUID, session: DbSession, principal: ViewerPrincipal):
     db = _require_db(session)
-    rows = (await db.execute(
-        select(Trace).where(Trace.tenant_id == principal.tenant_id, Trace.run_id == run_id).order_by(Trace.started_at.asc()).limit(1000)
-    )).scalars().all()
+    rows = (
+        (
+            await db.execute(
+                select(Trace)
+                .where(Trace.tenant_id == principal.tenant_id, Trace.run_id == run_id)
+                .order_by(Trace.started_at.asc())
+                .limit(1000)
+            )
+        )
+        .scalars()
+        .all()
+    )
     by_service = Counter()
     by_op = Counter()
     errors = []
@@ -136,15 +167,24 @@ async def trace_summary(run_id: UUID, session: DbSession, principal: ViewerPrinc
     finding_correlations = []
     try:
         from app.models.security import Finding
+
         if file_refs:
-            files = list(file_refs.keys())[:50]
-            frows = (await db.execute(
-                select(Finding).where(
-                    Finding.tenant_id == principal.tenant_id,
-                    Finding.run_id == run_id,
-                    Finding.file.is_not(None),
-                ).order_by(Finding.created_at.desc()).limit(500)
-            )).scalars().all()
+            frows = (
+                (
+                    await db.execute(
+                        select(Finding)
+                        .where(
+                            Finding.tenant_id == principal.tenant_id,
+                            Finding.run_id == run_id,
+                            Finding.file.is_not(None),
+                        )
+                        .order_by(Finding.created_at.desc())
+                        .limit(500)
+                    )
+                )
+                .scalars()
+                .all()
+            )
             by_file = {}
             for f in frows:
                 by_file.setdefault(str(f.file), []).append(f)
@@ -153,12 +193,23 @@ async def trace_summary(run_id: UUID, session: DbSession, principal: ViewerPrinc
                 for fk, vals in by_file.items():
                     if fk == file or fk.endswith(file) or file.endswith(fk):
                         for ff in vals[:5]:
-                            matches.append({"finding_id": str(ff.id), "rule": ff.rule, "severity": ff.severity, "file": ff.file, "line": ff.line, "status": ff.status})
+                            matches.append(
+                                {
+                                    "finding_id": str(ff.id),
+                                    "rule": ff.rule,
+                                    "severity": ff.severity,
+                                    "file": ff.file,
+                                    "line": ff.line,
+                                    "status": ff.status,
+                                }
+                            )
                 if matches:
-                    finding_correlations.append({"trace_file": file, "span_count": count, "matching_findings": matches[:10]})
+                    finding_correlations.append(
+                        {"trace_file": file, "span_count": count, "matching_findings": matches[:10]}
+                    )
     except Exception:
         # Correlation is best-effort; trace summary remains real.
-        pass
+        finding_correlations = []
 
     return {
         "run_id": str(run_id),
@@ -169,10 +220,17 @@ async def trace_summary(run_id: UUID, session: DbSession, principal: ViewerPrinc
         "top_operations": [{"name": k, "count": v} for k, v in by_op.most_common(20)],
         "error_count": len(errors),
         "errors": errors[:50],
-        "latency_ms": {"max": max(durations) if durations else 0, "avg": round(sum(durations)/len(durations), 2) if durations else 0},
+        "latency_ms": {
+            "max": max(durations) if durations else 0,
+            "avg": round(sum(durations) / len(durations), 2) if durations else 0,
+        },
         "correlations": {
-            "files_seen_in_trace_attributes": [{"file": k, "count": v} for k, v in file_refs.most_common(20)],
-            "routes_seen_in_trace_attributes": [{"route": k, "count": v} for k, v in route_refs.most_common(20)],
+            "files_seen_in_trace_attributes": [
+                {"file": k, "count": v} for k, v in file_refs.most_common(20)
+            ],
+            "routes_seen_in_trace_attributes": [
+                {"route": k, "count": v} for k, v in route_refs.most_common(20)
+            ],
             "trace_files_to_findings": finding_correlations,
             "note": "Correlations are based only on ingested trace attributes and stored findings. Missing attributes/findings mean no correlation.",
         },
@@ -186,4 +244,5 @@ async def trace_summary(run_id: UUID, session: DbSession, principal: ViewerPrinc
 
 def uuid_hex() -> str:
     import uuid
+
     return uuid.uuid4().hex[:16]

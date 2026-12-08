@@ -3,13 +3,12 @@
 from fastapi import APIRouter
 
 from app.api.routes import (
-    integrations,
-    traces,
     admin,
     auth,
     demo,
     health,
     imports,
+    integrations,
     meta,
     projects,
     proof,
@@ -18,6 +17,7 @@ from app.api.routes import (
     security,
     spec,
     tenants,
+    traces,
 )
 
 api_router = APIRouter()

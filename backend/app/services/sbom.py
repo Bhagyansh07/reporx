@@ -34,7 +34,14 @@ def _parse_requirements(text: str) -> list[dict[str, str | None]]:
                 break
         name = name.split("[")[0].strip()
         if name:
-            out.append({"name": name, "version": version, "ecosystem": "pypi", "purl": f"pkg:pypi/{name.lower()}"})
+            out.append(
+                {
+                    "name": name,
+                    "version": version,
+                    "ecosystem": "pypi",
+                    "purl": f"pkg:pypi/{name.lower()}",
+                }
+            )
     return out
 
 
@@ -56,15 +63,22 @@ def _parse_package_json(text: str) -> list[dict[str, str | None]]:
             v = str(version) if version is not None else None
             scope = name.startswith("@")
             purl_name = name.replace("@", "%40", 1) if scope else name
-            out.append({"name": name, "version": v, "ecosystem": "npm", "purl": f"pkg:npm/{purl_name}"})
+            out.append(
+                {"name": name, "version": v, "ecosystem": "npm", "purl": f"pkg:npm/{purl_name}"}
+            )
     return out
 
 
 async def build_sbom(session: AsyncSession, *, tenant_id: UUID, project_id: UUID) -> dict:
     record = await session.scalar(
         select(ProjectImport)
-        .where(ProjectImport.tenant_id == tenant_id, ProjectImport.project_id == project_id, ProjectImport.status.in_(("ready", "quarantined")))
-        .order_by(ProjectImport.created_at.desc()).limit(1)
+        .where(
+            ProjectImport.tenant_id == tenant_id,
+            ProjectImport.project_id == project_id,
+            ProjectImport.status.in_(("ready", "quarantined")),
+        )
+        .order_by(ProjectImport.created_at.desc())
+        .limit(1)
     )
     components: list[dict[str, str | None]] = []
     import_id = None
@@ -82,7 +96,8 @@ async def build_sbom(session: AsyncSession, *, tenant_id: UUID, project_id: UUID
                 if not target.exists() or target.stat().st_size > 512_000:
                     continue
                 text = target.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
+            except Exception:  # noqa: S112
+                # unreadable manifest; skip
                 continue
             if name == "requirements.txt":
                 components.extend(_parse_requirements(text))

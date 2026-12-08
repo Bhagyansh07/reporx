@@ -173,9 +173,10 @@ def compute_checks(
     )
     # Security proof requires actual scan evidence, not just a passed node.
     gate = by_key.get("security_gate")
-    gate_evidence = list((gate.evidence or [])) if gate else []
+    gate_evidence = list(gate.evidence or []) if gate else []
     has_scan_evidence = any(
-        item.get("source") == "scan" and item.get("status") not in {"not_run", "missing", "unavailable"}
+        item.get("source") == "scan"
+        and item.get("status") not in {"not_run", "missing", "unavailable"}
         for item in gate_evidence
     )
     security_ok = _node_passed(by_key, "security_gate") and has_scan_evidence and not blocking
