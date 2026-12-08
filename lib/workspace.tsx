@@ -12,6 +12,8 @@ import {
 import type { ReactNode } from 'react';
 import { api, errorMessage, type RunAction } from './api';
 import type {
+  AIReviewResponse,
+  AnalysisStageState,
   AnalyzeResult,
   ApiSlot,
   ApiTest,
@@ -21,10 +23,14 @@ import type {
   ChecksOut,
   Finding,
   Health,
+  ImportFileResponse,
+  ImportRecord,
+  ImportTreeEntry,
   IsolationCheck,
   LogLine,
   MetaConfig,
   Project,
+  ProjectIntelligence,
   ProofReport,
   Provider,
   ProviderKeyResult,
@@ -32,6 +38,7 @@ import type {
   RlsResult,
   Run,
   RunNode,
+  SbomReport,
   ScanResult,
   SecurityPolicy,
   SessionUser,
@@ -47,6 +54,19 @@ export type WorkspaceMode = 'loading' | 'offline' | 'auth' | 'preview' | 'db';
 export type BusyKey = string | null;
 export type Notice = { kind: 'ok' | 'err' | 'info'; text: string } | null;
 
+export interface AnalysisWorkflowState {
+  active: boolean;
+  sourceLabel: string;
+  kind: 'github' | 'zip';
+  completed: boolean;
+  error: string | null;
+  warnings: string[];
+  stages: AnalysisStageState[];
+  languages: string[];
+  frameworks: string[];
+  fileCount: number;
+}
+
 interface WorkspaceState {
   status: 'loading' | 'ready' | 'error';
   error: string | null;
@@ -59,6 +79,15 @@ interface WorkspaceState {
   projects: Project[];
   activeProjectId: string | null;
   activeProject: Project | null;
+  imports: ImportRecord[];
+  activeImportId: string | null;
+  importTree: ImportTreeEntry[];
+  intelligence: ProjectIntelligence | null;
+  sbom: SbomReport | null;
+  analysisState: AnalysisWorkflowState | null;
+  selectedNodeId: string | null;
+  selectedFilePath: string | null;
+  selectedFileLine: number | null;
   runs: Run[];
   activeRunId: string | null;
   activeRun: Run | null;
@@ -95,6 +124,15 @@ interface WorkspaceActions {
   createProject: (name: string, template?: string | null) => Promise<Project | null>;
   removeProject: (projectId: string) => Promise<void>;
   selectProject: (projectId: string) => Promise<void>;
+  loadIntelligence: (projectIdOverride?: string) => Promise<ProjectIntelligence | null>;
+  importGithubRepo: (url: string, ref?: string) => Promise<boolean>;
+  uploadZipArchive: (file: File) => Promise<boolean>;
+  dismissAnalysis: () => void;
+  setSelectedNodeId: (nodeId: string | null) => void;
+  openCodeFile: (path: string, line?: number | null) => void;
+  readFileContent: (path: string) => Promise<ImportFileResponse>;
+  askAiInsights: (question: string, providerMode?: string) => Promise<AIReviewResponse>;
+  loadSbom: () => Promise<SbomReport | null>;
   generateSpec: (brief: string, template?: string | null) => Promise<void>;
   startRun: (brief: string, template?: string | null) => Promise<void>;
   refreshRun: () => Promise<void>;
@@ -106,7 +144,10 @@ interface WorkspaceActions {
   loadFindings: () => Promise<void>;
   runScan: () => Promise<void>;
   updateFindingStatus: (id: string, status: string, reason?: string) => Promise<void>;
-  guidedFix: (id: string, opts?: { apply?: boolean; run_tests?: string }) => Promise<any>;
+  guidedFix: (
+    id: string,
+    opts?: { apply?: boolean; run_tests?: string },
+  ) => Promise<Record<string, unknown> | null>;
   loadProviders: () => Promise<void>;
   loadApis: () => Promise<void>;
   loadUsage: () => Promise<void>;
@@ -147,8 +188,65 @@ function getClientId(): string {
 
 function projectName(brief: string): string {
   const clean = brief.replace(/\s+/g, ' ').trim();
-  if (!clean) return 'Untitled build';
+  if (!clean) return 'Untitled project';
   return clean.length > 52 ? `${clean.slice(0, 49).trimEnd()}...` : clean;
+}
+
+function deriveRepoName(url: string): string {
+  try {
+    const clean = url.trim().replace(/\.git$/, '').replace(/\/+$/, '');
+    const parts = clean.split('/');
+    return parts.slice(-2).join('/') || 'GitHub Repository';
+  } catch {
+    return 'GitHub Repository';
+  }
+}
+
+function buildInitialStages(kind: 'github' | 'zip'): AnalysisStageState[] {
+  return [
+    {
+      key: 'reading',
+      label: kind === 'github' ? 'Cloning & fetching repository' : 'Extracting ZIP archive',
+      detail: 'Validating files, size bounds, and archive structure',
+      status: 'active',
+    },
+    {
+      key: 'scanning',
+      label: 'Scanning secrets & taint patterns',
+      detail: 'Checking for exposed credentials and unsafe sinks',
+      status: 'pending',
+    },
+    {
+      key: 'languages',
+      label: 'Detecting languages & frameworks',
+      detail: 'Inspecting package manifests, extensions, and config files',
+      status: 'pending',
+    },
+    {
+      key: 'entrypoints',
+      label: 'Identifying entrypoints & routes',
+      detail: 'Locating app roots, Next.js handlers, and FastAPI/Express endpoints',
+      status: 'pending',
+    },
+    {
+      key: 'symbols',
+      label: 'Parsing symbols, imports & calls',
+      detail: 'Running Python AST and JS/TS module import resolution',
+      status: 'pending',
+    },
+    {
+      key: 'routes_models',
+      label: 'Discovering data models & services',
+      detail: 'Mapping ORM classes, schemas, and service modules',
+      status: 'pending',
+    },
+    {
+      key: 'graph',
+      label: 'Generating architecture map',
+      detail: 'Assembling typed nodes, relationships, and evidence badges',
+      status: 'pending',
+    },
+  ];
 }
 
 const initialState: WorkspaceState = {
@@ -163,6 +261,15 @@ const initialState: WorkspaceState = {
   projects: [],
   activeProjectId: null,
   activeProject: null,
+  imports: [],
+  activeImportId: null,
+  importTree: [],
+  intelligence: null,
+  sbom: null,
+  analysisState: null,
+  selectedNodeId: null,
+  selectedFilePath: null,
+  selectedFileLine: null,
   runs: [],
   activeRunId: null,
   activeRun: null,
@@ -206,29 +313,55 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const loadRun = useCallback(
     async (token: string, runId: string) => {
-      const { run, nodes, log } = await (async () => {
-        const [runValue, nodeValues, logValue] = await Promise.all([
-          api.run(token, runId),
-          api.nodes(token, runId),
-          api.log(token, runId, 0),
-        ]);
-        return { run: runValue, nodes: nodeValues, log: logValue };
-      })();
+      const [runValue, nodeValues, logValue, findingsValue] = await Promise.all([
+        api.run(token, runId),
+        api.nodes(token, runId),
+        api.log(token, runId, 0),
+        api.findings(token, runId).catch(() => [] as Finding[]),
+      ]);
       patch({
-        activeRunId: run.id,
-        activeRun: run,
-        nodes,
-        logs: log.lines,
+        activeRunId: runValue.id,
+        activeRun: runValue,
+        nodes: nodeValues,
+        logs: logValue.lines,
+        findings: findingsValue,
       });
-      if (TERMINAL.has(run.status) || run.proof_score !== null) {
+      if (TERMINAL.has(runValue.status) || runValue.proof_score !== null) {
         try {
-          const proof = await api.proof(token, run.id);
+          const proof = await api.proof(token, runValue.id);
           patch({ proof });
         } catch {
-          // Proof is optional while a run is still moving.
+          // Proof report is optional until run reaches terminal state.
         }
       }
-      return run;
+      return runValue;
+    },
+    [patch],
+  );
+
+  const loadProjectIntelligenceBundle = useCallback(
+    async (token: string, projectId: string): Promise<ProjectIntelligence | null> => {
+      const [intel, importList] = await Promise.all([
+        api.getProjectIntelligence(token, projectId),
+        api.imports(token, projectId).catch(() => [] as ImportRecord[]),
+      ]);
+      const activeImportId = intel.import_id ?? importList[0]?.id ?? null;
+      let tree: ImportTreeEntry[] = [];
+      if (activeImportId) {
+        try {
+          const treeRes = await api.getImportTree(token, activeImportId);
+          tree = treeRes.tree ?? [];
+        } catch {
+          tree = [];
+        }
+      }
+      patch({
+        intelligence: intel,
+        imports: importList,
+        activeImportId,
+        importTree: tree,
+      });
+      return intel;
     },
     [patch],
   );
@@ -276,13 +409,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
       if (firstId) {
         const [spec, runs] = await Promise.all([
-          api.spec(token, firstId),
-          api.runs(token, firstId),
+          api.spec(token, firstId).catch(() => null),
+          api.runs(token, firstId).catch(() => [] as Run[]),
         ]);
         patch({ spec, runs });
         if (runs[0]) {
-          await loadRun(token, runs[0].id);
+          await loadRun(token, runs[0].id).catch(() => null);
         }
+        await loadProjectIntelligenceBundle(token, firstId).catch(() => null);
       }
 
       await Promise.allSettled([
@@ -295,6 +429,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [
       loadApisFor,
       loadPolicyFor,
+      loadProjectIntelligenceBundle,
       loadProvidersFor,
       loadRun,
       loadUsageFor,
@@ -308,8 +443,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const [meta, health] = await Promise.all([api.meta(), api.health()]);
       patch({ meta, health });
 
-      // If a real auth token was stored (Supabase login), prefer it.
-      const stored = typeof window !== 'undefined' ? window.localStorage.getItem('reporx.token') : null;
+      const stored =
+        typeof window !== 'undefined' ? window.localStorage.getItem('reporx.token') : null;
       if (stored) {
         try {
           const user = await api.me(stored);
@@ -318,7 +453,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           patch({ status: 'ready', mode: meta.features.database ? 'db' : 'preview' });
           return;
         } catch {
-          // fall through to demo/auth mode
           if (typeof window !== 'undefined') window.localStorage.removeItem('reporx.token');
         }
       }
@@ -333,7 +467,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       try {
         user = await api.me(demo.access_token);
       } catch {
-        // The minted token is still usable; keep the signed identity.
+        // Keep token-signed identity if /auth/me falls back.
       }
       patch({ token: demo.access_token, user });
       await loadWorkspace(demo.access_token, meta);
@@ -360,16 +494,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (!state.notice) return;
     const timer = window.setTimeout(() => {
       patch({ notice: null });
-    }, 9000);
+    }, 8000);
     return () => window.clearTimeout(timer);
   }, [patch, state.notice]);
 
   const dismissNotice = useCallback(() => patch({ notice: null }), [patch]);
 
+  const setSelectedNodeId = useCallback(
+    (nodeId: string | null) => patch({ selectedNodeId: nodeId }),
+    [patch],
+  );
+
+  const openCodeFile = useCallback(
+    (path: string, line?: number | null) => {
+      patch({ selectedFilePath: path, selectedFileLine: line ?? null });
+    },
+    [patch],
+  );
+
   const refreshAll = useCallback(async () => {
     const token = state.token;
     const meta = state.meta;
-    if (!token || !meta) return;
+    if (!token || !meta) {
+      await bootstrap();
+      return;
+    }
     patch({ busy: 'refresh' });
     try {
       const [health, metaValue] = await Promise.all([api.health(), api.meta()]);
@@ -378,10 +527,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         patch({ projects: await api.projects(token) });
         if (state.activeProjectId) {
           const [spec, runs] = await Promise.all([
-            api.spec(token, state.activeProjectId),
-            api.runs(token, state.activeProjectId),
+            api.spec(token, state.activeProjectId).catch(() => null),
+            api.runs(token, state.activeProjectId).catch(() => [] as Run[]),
           ]);
           patch({ spec, runs });
+          await loadProjectIntelligenceBundle(token, state.activeProjectId).catch(() => null);
         }
         await Promise.allSettled([
           loadProvidersFor(token),
@@ -392,14 +542,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       } else {
         await loadPolicyFor(token);
       }
-      patch({ busy: null, notice: { kind: 'ok', text: 'State refreshed.' } });
+      patch({ busy: null, notice: { kind: 'ok', text: 'Workspace refreshed.' } });
     } catch (error) {
       fail(error);
     }
   }, [
+    bootstrap,
     fail,
     loadApisFor,
     loadPolicyFor,
+    loadProjectIntelligenceBundle,
     loadProvidersFor,
     loadUsageFor,
     patch,
@@ -445,7 +597,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     try {
       window.localStorage.removeItem(CLIENT_KEY);
     } catch {
-      // Storage can be blocked; a reload still re-mints from the fallback id.
+      // Storage may be blocked; reload still re-mints client id.
     }
     window.location.reload();
   }, []);
@@ -454,13 +606,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     async (name: string, template?: string | null) => {
       const token = state.token;
       if (!token) return null;
-      patch({ busy: 'project' });
+      patch({ busy: 'project:create' });
       try {
         const project = await api.createProject(token, name, template);
         patch({
           projects: [project, ...state.projects],
           activeProjectId: project.id,
           activeProject: project,
+          imports: [],
+          activeImportId: null,
+          importTree: [],
+          intelligence: null,
+          sbom: null,
           spec: null,
           specChecks: null,
           runs: [],
@@ -495,6 +652,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         patch({
           projects,
           activeProjectId: wasActive ? (projects[0]?.id ?? null) : state.activeProjectId,
+          intelligence: wasActive ? null : state.intelligence,
+          imports: wasActive ? [] : state.imports,
+          importTree: wasActive ? [] : state.importTree,
           spec: wasActive ? null : state.spec,
           runs: wasActive ? [] : state.runs,
           activeRun: wasActive ? null : state.activeRun,
@@ -506,7 +666,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         fail(error);
       }
     },
-    [fail, patch, state.activeProjectId, state.projects, state.runs, state.spec, state.token],
+    [
+      fail,
+      patch,
+      state.activeProjectId,
+      state.imports,
+      state.importTree,
+      state.intelligence,
+      state.projects,
+      state.runs,
+      state.spec,
+      state.token,
+    ],
   );
 
   const selectProject = useCallback(
@@ -514,6 +685,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const token = state.token;
       patch({
         activeProjectId: projectId,
+        imports: [],
+        activeImportId: null,
+        importTree: [],
+        intelligence: null,
+        sbom: null,
+        selectedNodeId: null,
+        selectedFilePath: null,
         spec: null,
         specChecks: null,
         runs: [],
@@ -532,17 +710,235 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       patch({ busy: `project:${projectId}` });
       try {
         const [spec, runs] = await Promise.all([
-          api.spec(token, projectId),
-          api.runs(token, projectId),
+          api.spec(token, projectId).catch(() => null),
+          api.runs(token, projectId).catch(() => [] as Run[]),
         ]);
-        patch({ spec, runs, busy: null });
-        if (runs[0]) await loadRun(token, runs[0].id);
+        patch({ spec, runs });
+        if (runs[0]) await loadRun(token, runs[0].id).catch(() => null);
+        await loadProjectIntelligenceBundle(token, projectId).catch(() => null);
+        patch({ busy: null });
       } catch (error) {
         fail(error);
       }
     },
-    [fail, loadRun, patch, state.meta, state.token],
+    [fail, loadProjectIntelligenceBundle, loadRun, patch, state.meta, state.token],
   );
+
+  const loadIntelligence = useCallback(
+    async (projectIdOverride?: string): Promise<ProjectIntelligence | null> => {
+      const token = state.token;
+      const targetId = projectIdOverride ?? state.activeProjectId;
+      if (!token || !targetId) return null;
+      patch({ busy: 'intelligence' });
+      try {
+        const intel = await loadProjectIntelligenceBundle(token, targetId);
+        patch({ busy: null });
+        return intel;
+      } catch (error) {
+        fail(error);
+        return null;
+      }
+    },
+    [fail, loadProjectIntelligenceBundle, patch, state.activeProjectId, state.token],
+  );
+
+  const runImportPipeline = useCallback(
+    async (
+      kind: 'github' | 'zip',
+      sourceLabel: string,
+      executeImport: (projectId: string) => Promise<ImportRecord>,
+    ): Promise<boolean> => {
+      const token = state.token;
+      if (!token || !state.meta?.features.database) {
+        patch({
+          notice: {
+            kind: 'err',
+            text: 'Backend database is required to persist and analyze repository imports. Start FastAPI with DATABASE_URL configured.',
+          },
+        });
+        return false;
+      }
+
+      const stages = buildInitialStages(kind);
+      const setStages = (
+        doneKeys: string[],
+        activeKey: string | null,
+        extra: Partial<AnalysisWorkflowState> = {},
+      ) => {
+        patch({
+          analysisState: {
+            active: true,
+            kind,
+            sourceLabel,
+            completed: false,
+            error: null,
+            warnings: [],
+            languages: [],
+            frameworks: [],
+            fileCount: 0,
+            ...extra,
+            stages: stages.map((st) => ({
+              ...st,
+              status: doneKeys.includes(st.key)
+                ? 'done'
+                : st.key === activeKey
+                  ? 'active'
+                  : 'pending',
+            })),
+          },
+        });
+      };
+
+      patch({ busy: `import:${kind}` });
+      setStages([], 'reading');
+
+      try {
+        let targetProjectId = state.activeProjectId;
+        if (!targetProjectId) {
+          const project = await api.createProject(
+            token,
+            kind === 'github' ? deriveRepoName(sourceLabel) : sourceLabel.replace(/\.zip$/i, ''),
+            'web-app',
+          );
+          targetProjectId = project.id;
+          patch({
+            projects: [project, ...state.projects],
+            activeProjectId: project.id,
+            activeProject: project,
+          });
+        }
+
+        setStages([], 'reading');
+        const imported = await executeImport(targetProjectId);
+
+        const warnings: string[] = [];
+        if (imported.status === 'quarantined') {
+          warnings.push('Import was quarantined by safety rules; analysis may be partial.');
+        }
+        if (imported.secret_findings > 0) {
+          warnings.push(`${imported.secret_findings} potential secret(s) detected and redacted during import.`);
+        }
+        if (imported.taint_findings > 0) {
+          warnings.push(`${imported.taint_findings} taint pattern(s) flagged during import scan.`);
+        }
+
+        setStages(['reading', 'scanning'], 'languages', {
+          fileCount: imported.file_count,
+          languages: imported.languages,
+          warnings,
+        });
+
+        const intel = await loadProjectIntelligenceBundle(token, targetProjectId);
+
+        patch({
+          busy: null,
+          analysisState: {
+            active: true,
+            kind,
+            sourceLabel,
+            completed: true,
+            error: null,
+            warnings: [...warnings, ...(intel?.limitations?.slice(0, 2) ?? [])],
+            languages: intel?.languages ?? imported.languages,
+            frameworks: (intel?.frameworks ?? []).map((f) => f.name),
+            fileCount: intel?.files ?? imported.file_count,
+            stages: stages.map((st) => ({ ...st, status: 'done' })),
+          },
+          notice: {
+            kind: 'ok',
+            text: `Indexed ${intel?.files ?? imported.file_count} files and ${(intel?.graph?.nodes ?? []).length} architecture nodes.`,
+          },
+        });
+        return true;
+      } catch (error) {
+        const msg = errorMessage(error);
+        patch({
+          busy: null,
+          analysisState: {
+            active: true,
+            kind,
+            sourceLabel,
+            completed: false,
+            error: msg,
+            warnings: [],
+            languages: [],
+            frameworks: [],
+            fileCount: 0,
+            stages: stages.map((st) =>
+              st.key === 'reading' ? { ...st, status: 'error' } : { ...st, status: 'pending' },
+            ),
+          },
+          notice: { kind: 'err', text: msg },
+        });
+        return false;
+      }
+    },
+    [
+      loadProjectIntelligenceBundle,
+      patch,
+      state.activeProjectId,
+      state.meta?.features.database,
+      state.projects,
+      state.token,
+    ],
+  );
+
+  const importGithubRepo = useCallback(
+    async (url: string, ref?: string) => {
+      const token = state.token ?? '';
+      return runImportPipeline('github', url.trim(), (projectId) =>
+        api.githubImport(token, projectId, url.trim(), ref?.trim() || undefined),
+      );
+    },
+    [runImportPipeline, state.token],
+  );
+
+  const uploadZipArchive = useCallback(
+    async (file: File) => {
+      const token = state.token ?? '';
+      return runImportPipeline('zip', file.name, (projectId) =>
+        api.uploadImport(token, projectId, file),
+      );
+    },
+    [runImportPipeline, state.token],
+  );
+
+  const dismissAnalysis = useCallback(() => patch({ analysisState: null }), [patch]);
+
+  const readFileContent = useCallback(
+    async (path: string): Promise<ImportFileResponse> => {
+      if (!state.token || !state.activeImportId) {
+        throw new Error('No active imported repository to read source files from.');
+      }
+      return api.getImportFile(state.token, state.activeImportId, path);
+    },
+    [state.activeImportId, state.token],
+  );
+
+  const askAiInsights = useCallback(
+    async (question: string, providerMode = 'auto'): Promise<AIReviewResponse> => {
+      if (!state.token || !state.activeProjectId) {
+        throw new Error('Select or import a project before running AI insights.');
+      }
+      return api.aiReview(state.token, state.activeProjectId, {
+        question,
+        provider_mode: providerMode,
+      });
+    },
+    [state.activeProjectId, state.token],
+  );
+
+  const loadSbom = useCallback(async (): Promise<SbomReport | null> => {
+    if (!state.token || !state.activeProjectId) return null;
+    try {
+      const sbom = await api.getProjectSbom(state.token, state.activeProjectId);
+      patch({ sbom });
+      return sbom;
+    } catch (error) {
+      fail(error);
+      return null;
+    }
+  }, [fail, patch, state.activeProjectId, state.token]);
 
   const generateSpec = useCallback(
     async (brief: string, template?: string | null) => {
@@ -565,8 +961,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
               kind: 'info',
               text:
                 analyze.mode === 'live'
-                  ? 'Spec generated with a live model. The run engine still needs Postgres.'
-                  : 'Spec generated by the deterministic zero-key analyzer.',
+                  ? 'Spec generated with a live model.'
+                  : 'Spec generated by deterministic zero-key analyzer.',
             },
           });
           return;
@@ -590,7 +986,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         try {
           specChecks = await api.checks(token, projectId);
         } catch {
-          // Readiness is also present on the spec; checks are a bonus.
+          // Checks summary is optional when readiness already exists on spec.
         }
         patch({
           spec,
@@ -600,7 +996,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           notice: {
             kind: 'ok',
             text: spec.simulated
-              ? 'Spec generated deterministically. Its readiness score is real.'
+              ? 'Spec generated deterministically.'
               : 'Spec generated with a live model.',
           },
         });
@@ -619,13 +1015,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         patch({
           notice: {
             kind: 'info',
-            text: 'The run engine needs Postgres. Set DATABASE_URL to unlock it; preview stays keyless.',
+            text: 'The run engine needs Postgres. Configure DATABASE_URL to execute runs.',
           },
         });
         return;
       }
       if (!state.activeProjectId) {
-        patch({ notice: { kind: 'err', text: 'Generate a spec first so a project exists.' } });
+        patch({ notice: { kind: 'err', text: 'Create or select a real project first.' } });
         return;
       }
       if (!brief.trim()) {
@@ -642,7 +1038,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         });
         await loadRun(token, run_id);
         const runs = await api.runs(token, state.activeProjectId);
-        patch({ runs, busy: null, notice: { kind: 'ok', text: 'Build started.' } });
+        patch({ runs, busy: null, notice: { kind: 'ok', text: 'Run started.' } });
       } catch (error) {
         fail(error);
       }
@@ -785,31 +1181,50 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, [fail, patch, state.activeRunId, state.token]);
 
-  const updateFindingStatus = useCallback(async (id: string, status: string, reason?: string) => {
-    const token = state.token;
-    const runId = state.activeRunId;
-    if (!token || !runId) return;
-    try {
-      await api.updateFindingStatus(token, id, { status, reason });
-      patch({ findings: await api.findings(token, runId), notice: { kind: 'ok', text: `Finding marked ${status}.` } });
-    } catch (error) { fail(error); }
-  }, [fail, patch, state.activeRunId, state.token]);
+  const updateFindingStatus = useCallback(
+    async (id: string, status: string, reason?: string) => {
+      const token = state.token;
+      const runId = state.activeRunId;
+      if (!token || !runId) return;
+      try {
+        await api.updateFindingStatus(token, id, { status, reason });
+        patch({
+          findings: await api.findings(token, runId),
+          notice: { kind: 'ok', text: `Finding marked ${status}.` },
+        });
+      } catch (error) {
+        fail(error);
+      }
+    },
+    [fail, patch, state.activeRunId, state.token],
+  );
 
-  const guidedFix = useCallback(async (id: string) => {
-    const token = state.token;
-    if (!token) return null;
-    try {
-      const plan = await api.guidedFix(token, id);
-      patch({ notice: { kind: 'info', text: plan.message || 'Guided fix plan generated (no code changed).' } });
-      return plan;
-    } catch (error) { fail(error); return null; }
-  }, [fail, patch, state.token]);
+  const guidedFix = useCallback(
+    async (id: string, opts?: { apply?: boolean; run_tests?: string }) => {
+      const token = state.token;
+      if (!token) return null;
+      try {
+        const plan = (await api.guidedFix(token, id, opts)) as Record<string, unknown>;
+        patch({
+          notice: {
+            kind: 'info',
+            text: String(plan.message || 'Guided fix plan generated.'),
+          },
+        });
+        return plan;
+      } catch (error) {
+        fail(error);
+        return null;
+      }
+    },
+    [fail, patch, state.token],
+  );
 
   const runScan = useCallback(async () => {
     const token = state.token;
     const runId = state.activeRunId;
     if (!token || !runId) {
-      patch({ notice: { kind: 'err', text: 'Select a run first.' } });
+      patch({ notice: { kind: 'err', text: 'Select or run a build first.' } });
       return;
     }
     patch({ busy: 'scan' });
@@ -897,7 +1312,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           busy: null,
           notice: {
             kind: 'ok',
-            text: `${result.provider} key stored (…${result.key_last4 ?? '****'}). It is never returned.`,
+            text: `${result.provider} key stored (…${result.key_last4 ?? '****'}).`,
           },
         });
       } catch (error) {
@@ -953,7 +1368,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       try {
         await api.killApi(token, name);
         await loadApisFor(token);
-        patch({ busy: null, notice: { kind: 'info', text: `${name} killed. Fallback takes over.` } });
+        patch({ busy: null, notice: { kind: 'info', text: `${name} killed. Fallback active.` } });
       } catch (error) {
         fail(error);
       }
@@ -1067,15 +1482,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [state.activeProjectId, state.projects],
   );
 
-  const mode: WorkspaceMode = state.status === 'loading'
-    ? 'loading'
-    : state.status === 'error'
-      ? 'offline'
-      : state.token
-        ? state.meta?.features.database
-          ? 'db'
-          : 'preview'
-        : 'auth';
+  const mode: WorkspaceMode =
+    state.status === 'loading'
+      ? 'loading'
+      : state.status === 'error'
+        ? 'offline'
+        : state.token
+          ? state.meta?.features.database
+            ? 'db'
+            : 'preview'
+          : 'auth';
 
   const value: Workspace = {
     ...state,
@@ -1090,6 +1506,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     createProject,
     removeProject,
     selectProject,
+    loadIntelligence,
+    importGithubRepo,
+    uploadZipArchive,
+    dismissAnalysis,
+    setSelectedNodeId,
+    openCodeFile,
+    readFileContent,
+    askAiInsights,
+    loadSbom,
     generateSpec,
     startRun,
     refreshRun,

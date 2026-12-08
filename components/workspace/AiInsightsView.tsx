@@ -1,0 +1,346 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Bot,
+  Code2,
+  Cpu,
+  FileCode2,
+  FolderGit2,
+  Network,
+} from 'lucide-react';
+import type { AIReviewResponse, ViewKey } from '../../lib/types';
+import { useWorkspace } from '../../lib/workspace';
+import { Badge, Button, Empty } from '../ui';
+
+const CONTEXT_PROMPTS = [
+  { label: 'Explain this project', prompt: 'Explain the end-to-end architecture of this project, including entrypoints, API routes, services, and data models.' },
+  { label: 'Trace API & request flow', prompt: 'Trace how an HTTP request moves through route handlers, authentication, domain services, and database persistence.' },
+  { label: 'Explain dependencies', prompt: 'Summarize internal module imports and external dependencies, highlighting tightly coupled components.' },
+  { label: 'Analyze architectural impact', prompt: 'Identify architectural bottlenecks, cross-layer coupling risks, and recommended structural improvements.' },
+  { label: 'Explain security findings', prompt: 'Review the highest-risk security, validation, and secret/taint findings in this indexed codebase.' },
+];
+
+function StructuredAnswer({ answer }: { answer: string }) {
+  const blocks = useMemo(() => answer.split('\n\n').filter(Boolean), [answer]);
+
+  return (
+    <div className="space-y-3 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
+      {blocks.map((block, idx) => {
+        const trimmed = block.trim();
+        if (trimmed.startsWith('## ')) {
+          return (
+            <h3 key={idx} className="pt-1 text-base font-semibold text-[var(--text-primary)]">
+              {trimmed.replace(/^##\s+/, '')}
+            </h3>
+          );
+        }
+        if (trimmed.startsWith('### ')) {
+          return (
+            <h4 key={idx} className="text-sm font-semibold text-[var(--accent)]">
+              {trimmed.replace(/^###\s+/, '')}
+            </h4>
+          );
+        }
+        return (
+          <p key={idx} className="whitespace-pre-wrap">
+            {trimmed}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => void }) {
+  const {
+    activeProject,
+    activeProjectId,
+    intelligence,
+    selectedNodeId,
+    selectedFilePath,
+    meta,
+    askAiInsights,
+    openCodeFile,
+  } = useWorkspace();
+
+  const selectedNode = useMemo(
+    () => (intelligence?.graph?.nodes ?? []).find((n) => n.id === selectedNodeId) ?? null,
+    [intelligence?.graph?.nodes, selectedNodeId],
+  );
+
+  const [question, setQuestion] = useState(() =>
+    selectedNode
+      ? `Explain what ${selectedNode.label} (${selectedNode.file || selectedNode.kind}) does, its incoming/outgoing dependencies, risks, and recommended improvements.`
+      : 'Explain the end-to-end architecture of this project, key API routes, services, and data relationships.',
+  );
+  const [providerMode, setProviderMode] = useState<'auto' | 'local' | 'cloud'>('auto');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [result, setResult] = useState<AIReviewResponse | null>(null);
+
+  const runAnalysis = async (customPrompt?: string) => {
+    const q = (customPrompt ?? question).trim();
+    if (!q || !activeProjectId) return;
+    setBusy(true);
+    setErr(null);
+    if (customPrompt) setQuestion(customPrompt);
+    try {
+      const res = await askAiInsights(q, providerMode);
+      setResult(res);
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : 'Failed to run AI insights.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!activeProjectId) {
+    return (
+      <div className="mx-auto max-w-3xl py-10">
+        <Empty
+          title="No active project selected"
+          action={
+            <Button variant="primary" onClick={() => onNavigate('projects')}>
+              <FolderGit2 className="h-4 w-4" />
+              <span>Import or select project</span>
+            </Button>
+          }
+        >
+          AI Insights inspects indexed source files, routes, and models from your active repository.
+        </Empty>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-[1320px] space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <Bot className="h-4 w-4 text-[var(--accent)]" />
+            <p className="font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--accent)]">
+              AI Insights
+            </p>
+          </div>
+          <h1 className="mt-1.5 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
+            Engineering Intelligence Workspace
+          </h1>
+          <p className="mt-1 text-[13.5px] text-[var(--text-secondary)]">
+            Structured analysis grounded in indexed source context for{' '}
+            <strong className="text-[var(--text-primary)]">{activeProject?.name}</strong>.
+          </p>
+        </div>
+
+        <Badge tone={meta?.llm?.live ? 'good' : 'warn'}>
+          <Cpu className="h-3 w-3" />
+          {meta?.llm?.live
+            ? `Live LLM (${meta.llm.mode})`
+            : 'Deterministic fallback (no LLM key configured)'}
+        </Badge>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
+        {/* Left: Contextual Prompts */}
+        <div className="space-y-4">
+          {(selectedNode || selectedFilePath) && (
+            <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-4">
+              <div className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Active Selection Context
+              </div>
+              <div className="mt-2.5 space-y-2">
+                {selectedNode && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runAnalysis(
+                        `Explain module "${selectedNode.label}" (${selectedNode.kind}) in ${selectedNode.file || 'this project'}, its relationships, and potential risks.`,
+                      )
+                    }
+                    className="flex w-full items-center justify-between gap-2 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2 text-left text-xs text-[var(--text-primary)]"
+                  >
+                    <span className="mono truncate">Explain node: {selectedNode.label}</span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                  </button>
+                )}
+                {selectedFilePath && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runAnalysis(
+                        `Explain file ${selectedFilePath}, its exported functions/classes, dependencies, and any security concerns.`,
+                      )
+                    }
+                    className="flex w-full items-center justify-between gap-2 rounded-[6px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-left text-xs text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                  >
+                    <span className="mono truncate">
+                      Explain file: {selectedFilePath.split('/').pop()}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-4">
+            <div className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Intelligence Actions
+            </div>
+            <div className="mt-2.5 space-y-1.5">
+              {CONTEXT_PROMPTS.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => void runAnalysis(item.prompt)}
+                  className="flex w-full items-center justify-between gap-2 rounded-[6px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface-elevated)]"
+                >
+                  <span>{item.label}</span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Structured Query + Report */}
+        <div className="space-y-5">
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-5">
+            <label className="field-label" htmlFor="ai-insight-query">
+              Engineering query
+            </label>
+            <textarea
+              id="ai-insight-query"
+              className="textarea mt-2 min-h-[92px]"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder="Ask about architecture, request traces, dependencies, or security findings..."
+            />
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-[var(--text-muted)]">Provider mode:</span>
+                {(['auto', 'local', 'cloud'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setProviderMode(m)}
+                    className={`rounded-[5px] border px-2.5 py-1 font-mono text-[11px] capitalize ${
+                      providerMode === m
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+
+              <Button
+                variant="primary"
+                onClick={() => void runAnalysis()}
+                loading={busy}
+                disabled={question.trim().length < 3}
+              >
+                <span>Generate Intelligence Report</span>
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </div>
+
+            {err && <p className="inline-error mt-3">{err}</p>}
+          </div>
+
+          {result ? (
+            <div className="space-y-5 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-main)] p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+                <div className="flex items-center gap-2">
+                  <span className="text-base font-semibold text-[var(--text-primary)]">
+                    Structured Analysis
+                  </span>
+                  <Badge tone={result.simulated ? 'warn' : 'good'}>
+                    {result.simulated
+                      ? 'Fallback / Template (simulated)'
+                      : `Live · ${result.provider ?? result.mode ?? 'LLM'}`}
+                  </Badge>
+                </div>
+                <span className="font-mono text-xs text-[var(--text-muted)]">
+                  Model: {result.model ?? 'n/a'}
+                </span>
+              </div>
+
+              {result.warning && (
+                <div className="flex items-start gap-2.5 rounded-[8px] border border-[rgba(215,169,95,0.35)] bg-[var(--warn-soft)] p-3.5 text-xs text-[var(--text-primary)]">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warn)]" />
+                  <span>{result.warning}</span>
+                </div>
+              )}
+
+              <StructuredAnswer answer={result.answer} />
+
+              {/* Source-Backed Evidence & Context Files */}
+              {((result.context_files?.length ?? 0) > 0 || (result.citations?.length ?? 0) > 0) && (
+                <div className="border-t border-[var(--border)] pt-4">
+                  <div className="mb-2.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Evidence &amp; Related Source Files
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {(result.citations ?? []).map((cit, idx) => (
+                      <button
+                        key={`${cit.file}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          openCodeFile(cit.file, cit.line ?? null);
+                          onNavigate('code_explorer');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--accent)] hover:border-[var(--accent-border)]"
+                      >
+                        <FileCode2 className="h-3.5 w-3.5" />
+                        <span>
+                          {cit.file}
+                          {cit.line ? `:${cit.line}` : ''}
+                        </span>
+                      </button>
+                    ))}
+                    {(result.context_files ?? [])
+                      .filter((f) => !(result.citations ?? []).some((c) => c.file === f))
+                      .map((file) => (
+                        <button
+                          key={file}
+                          type="button"
+                          onClick={() => {
+                            openCodeFile(file, null);
+                            onNavigate('code_explorer');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                        >
+                          <Code2 className="h-3.5 w-3.5" />
+                          <span>{file}</span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-4">
+                <Button size="sm" variant="subtle" onClick={() => onNavigate('architecture')}>
+                  <Network className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>Inspect System Map</span>
+                </Button>
+                <Button size="sm" variant="subtle" onClick={() => onNavigate('code_explorer')}>
+                  <Code2 className="h-3.5 w-3.5" />
+                  <span>Open Code Explorer</span>
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Empty title={`Ready to analyze ${activeProject?.name ?? 'project'}`}>
+              Select an intelligence action on the left or submit a query above. Source-backed citations are returned alongside model/fallback status.
+            </Empty>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
