@@ -46,3 +46,5 @@ px tsc --noEmit PASS.
 ### Follow-up (same session)
 - Added token + active project persistence (lib/workspace.tsx) using localStorage keys eporx.token and eporx.active_project_id; bootstrap restores session and project intelligence. Verified with Playwright: after reload same context, project remained selected and System Map rendered 295 nodes (rtifacts/jecrc-major-project-report/persist-01-map-before-reload.png, persist-02-after-reload.png, persist-03-map-after-reload.png).
 - CI for commit 5e3e20d: GitHub Actions run 48122429698 success (frontend/backend/secret scan).
+
+- Surfaced import quarantine/safety findings in Projects view (quarantined status, secret findings redacted count, taint finding count; no secret values shown). Verified by Playwright: RepoRx import shows quarantine badge/details and System Map still renders 295 nodes (rtifacts/jecrc-major-project-report/quarantine-01-map-after-import.png, quarantine-02-imports-list.png).

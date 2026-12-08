@@ -469,6 +469,13 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
                       {imp.file_count} files · {formatBytes(imp.total_bytes)}
                       {imp.languages?.length ? ` · ${imp.languages.join(', ')}` : ''}
                     </div>
+                    {(imp.status === 'quarantined' || imp.secret_findings > 0 || imp.taint_findings > 0) && (
+                      <div className="mt-1 text-[11px] leading-relaxed text-[var(--warn)]">
+                        Safety scan: {imp.status === 'quarantined' ? 'quarantined' : 'findings recorded'}
+                        {imp.secret_findings > 0 ? ` · ${imp.secret_findings} secret finding(s) redacted` : ''}
+                        {imp.taint_findings > 0 ? ` · ${imp.taint_findings} taint finding(s)` : ''}. No secret values are shown.
+                      </div>
+                    )}
                   </div>
                   <Badge tone={toneForStatus(imp.status)}>{imp.status}</Badge>
                 </div>
