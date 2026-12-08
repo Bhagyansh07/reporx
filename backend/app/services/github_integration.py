@@ -180,6 +180,11 @@ async def create_fix_branch_and_pr(*, repo_url: str, base_branch: str, new_branc
     if not configured():
         return {"configured": False, "status": "not_configured", "message": "GITHUB_TOKEN not configured. Cannot create branch/PR."}
     owner, repo = parse_repo(repo_url)
+    # basic safety validation (no path traversal / ref injection)
+    if not re.fullmatch(r"[A-Za-z0-9._\-/]+", base_branch or "") or not re.fullmatch(r"[A-Za-z0-9._\-/]+", new_branch or ""):
+        return {"configured": True, "status": "invalid_request", "message": "Invalid branch name."}
+    if ".." in file_path.split("/") or file_path.startswith("/") or not re.fullmatch(r"[A-Za-z0-9._\-/]+", file_path or ""):
+        return {"configured": True, "status": "invalid_request", "message": "Invalid file path."}
     async with httpx.AsyncClient(follow_redirects=True) as client:
         try:
             base = await get_json(client, f"/repos/{owner}/{repo}/git/ref/heads/{base_branch}")
