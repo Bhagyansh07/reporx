@@ -35,31 +35,69 @@ export function OverviewView() {
   </div>;
 }
 
+function GraphView({ graph }: { graph: any }) {
+  const nodes = (graph?.nodes || []).slice(0, 60);
+  const edges = (graph?.edges || []).slice(0, 120);
+  const W = 900, H = 420;
+  // deterministic circular layout by kind
+  const groups: Record<string, any[]> = {};
+  for (const n of nodes) { (groups[n.kind] = groups[n.kind] || []).push(n); }
+  const kinds = Object.keys(groups);
+  const pos: Record<string, {x:number;y:number}> = {};
+  kinds.forEach((k, gi) => {
+    const cx = 140 + (gi % 4) * 200;
+    const cy = 100 + Math.floor(gi / 4) * 180;
+    const arr = groups[k];
+    arr.forEach((n, i) => {
+      const r = Math.min(70, 18 + arr.length * 4);
+      const a = (Math.PI * 2 * i) / Math.max(1, arr.length);
+      pos[n.id] = { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r };
+    });
+  });
+  const color = (kind:string) => kind==='route' ? '#c9a227' : kind==='model' ? '#4aa36a' : kind==='external-module' ? '#888' : kind==='directory' ? '#6b8afd' : '#cfd6e4';
+  return <div style={{overflow:'auto', border:'1px solid rgba(255,255,255,0.08)', borderRadius:8}}>
+    <svg width={W} height={H} style={{background:'rgba(0,0,0,0.12)'}}>
+      {edges.map((e:any,i:number)=>{ const a=pos[e.from], b=pos[e.to]; if(!a||!b) return null;
+        return <g key={i}><line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="rgba(255,255,255,0.18)" strokeWidth={1} /><title>{e.kind} ({e.confidence||'n/a'}) {e.evidence||''}</title></g>; })}
+      {nodes.map((n:any)=>{ const p=pos[n.id]; if(!p) return null; return <g key={n.id}>
+        <circle cx={p.x} cy={p.y} r={10} fill={color(n.kind)} fillOpacity={0.18} stroke={color(n.kind)} />
+        <text x={p.x+12} y={p.y+4} fontSize="9" fill="#d7dde7">{String(n.label).slice(0,24)}</text>
+        <title>{n.kind}: {n.label} ({n.confidence||'n/a'}) {n.path||n.file||''}</title>
+      </g>; })}
+    </svg>
+  </div>;
+}
+
 export function ArchitectureView() {
   const { token, projectId } = useTokenProject();
   const [intel, setIntel] = useState<any>(null);
   const [err, setErr] = useState('');
+  const [selected, setSelected] = useState<any>(null);
   useEffect(() => { if (token && projectId) api.getProjectIntelligence(token, projectId).then(setIntel).catch((e:any)=>setErr(e.message||String(e))); }, [token, projectId]);
   const graph = intel?.graph;
   return <div className="view">
     <ViewHead code="02" title="Architecture" description="Static, evidence-based graph from imported source. Not runtime tracing." />
     {err && <p className="boot-error">{err}</p>}
+    <Panel title="Architecture graph (real static evidence)">
+      {!graph ? <p className="muted small">No import/intelligence loaded.</p> : <>
+        <p className="muted small">{graph.nodes?.length||0} nodes ? {graph.edges?.length||0} edges ? mode: {graph.mode} ? simulated: {String(graph.simulated)}. Hover nodes/edges for evidence.</p>
+        <GraphView graph={graph} />
+        <div style={{marginTop:10, maxHeight:180, overflow:'auto', fontSize:12}}>
+          {(graph.edges||[]).slice(0,80).map((e:any,i:number)=><div key={i} className="muted small"><code>{e.from}</code> ? <code>{e.to}</code> <Badge tone={e.confidence==='high'?'good':e.confidence==='medium'?'warn':'muted'}>{e.kind}</Badge> <span className="muted">({e.confidence||'n/a'}; {e.evidence||'n/a'})</span></div>)}
+        </div>
+      </>}
+    </Panel>
     <div className="grid2">
-      <Panel title="Graph (nodes/edges)">
-        {!graph ? <p className="muted small">No import/intelligence loaded.</p> : <>
-          <p className="muted small">{graph.nodes?.length||0} nodes ? {graph.edges?.length||0} edges ? mode: {graph.mode} ? simulated: {String(graph.simulated)}</p>
-          <div style={{maxHeight:360, overflow:'auto', fontSize:12}}>
-            {(graph.nodes||[]).slice(0,120).map((n:any)=><div key={n.id}><Badge tone={n.kind==='route'?'warn':n.kind==='model'?'good':n.kind==='external-module'?'muted':'neutral'}>{n.kind}</Badge> <code>{n.label}</code> <span className="muted">({n.confidence||'n/a'})</span></div>)}
-          </div>
-        </>}
-      </Panel>
-      <Panel title="Routes / Models / Entrypoints">
+      <Panel title="Routes / Entrypoints">
         <p className="muted small"><strong>Routes</strong></p>
-        {(intel?.routes||[]).slice(0,30).map((r:any,i:number)=><div key={i} className="muted small"><code>{r.method} {r.path}</code> ? {r.file} <span className="muted">({r.confidence})</span></div>)}
-        <p className="muted small" style={{marginTop:10}}><strong>Models</strong></p>
-        {(intel?.models||[]).slice(0,30).map((m:any,i:number)=><div key={i} className="muted small"><code>{m.name}</code> ? {m.file} <span className="muted">({m.confidence})</span></div>)}
+        {(intel?.routes||[]).slice(0,40).map((r:any,i:number)=><div key={i} className="muted small" onClick={()=>setSelected(r)} style={{cursor:'pointer'}}><code>{r.method} {r.path}</code> ? {r.file} <span className="muted">({r.confidence})</span></div>)}
         <p className="muted small" style={{marginTop:10}}><strong>Entrypoints</strong></p>
         {(intel?.entrypoints||[]).slice(0,20).map((e:any,i:number)=><div key={i} className="muted small"><code>{e.file}</code> <span className="muted">({e.confidence})</span></div>)}
+      </Panel>
+      <Panel title="Models / Selected detail">
+        <p className="muted small"><strong>Models</strong></p>
+        {(intel?.models||[]).slice(0,40).map((m:any,i:number)=><div key={i} className="muted small" onClick={()=>setSelected(m)} style={{cursor:'pointer'}}><code>{m.name}</code> ? {m.file} <span className="muted">({m.confidence})</span></div>)}
+        {selected && <pre className="muted small" style={{marginTop:10, whiteSpace:'pre-wrap'}}>{JSON.stringify(selected, null, 2)}</pre>}
       </Panel>
     </div>
     <Panel title="Limitations (honest)">
