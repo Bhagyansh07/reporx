@@ -206,13 +206,14 @@ export function IntegrationsView() {
   const [repoUrl, setRepoUrl] = useState('https://github.com/owner/repo');
   const [prNumber, setPrNumber] = useState('1');
   const [gh, setGh] = useState<any>(null);
+  const [postCheckRun, setPostCheckRun] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { api.githubStatus().then(setGh).catch(()=>{}); }, []);
+  useEffect(() => { api.githubStatus().then((s)=>setGh((g:any)=>({...(g||{}), status:s}))).catch(()=>{}); }, []);
   const runPr = async () => {
     if (!token) { setErr('Sign in/demo token required.'); return; }
     setBusy(true); setErr(null);
-    try { setGh(await api.analyzeGithubPr(token, { repo_url: repoUrl, pr_number: Number(prNumber) })); }
+    try { setGh(await api.analyzeGithubPr(token, { repo_url: repoUrl, pr_number: Number(prNumber), post_check_run: postCheckRun })); }
     catch(e:any){ setErr(String(e?.message||e)); }
     finally { setBusy(false); }
   };
@@ -246,9 +247,13 @@ export function IntegrationsView() {
         <label className="field"><span className="field-label">PR number</span><input className="input" value={prNumber} onChange={e=>setPrNumber(e.target.value)} /></label>
         <Button size="sm" variant="primary" onClick={()=>void runPr()} loading={busy}>Analyze PR</Button>
       </div>
+      <label className="muted small" style={{display:'flex', gap:8, alignItems:'center', marginTop:10}}>
+        <input type="checkbox" checked={postCheckRun} onChange={e=>setPostCheckRun(e.target.checked)} />
+        Attempt to post GitHub Check Run (requires token with checks:write; reports honest error if not permitted)
+      </label>
       {err && <p className="muted" style={{color:'#c4513d', marginTop:10}}>{err}</p>}
       {gh && <pre className="code-block" style={{marginTop:12}}>{JSON.stringify(gh, null, 2)}</pre>}
-      <p className="muted small" style={{marginTop:10}}>Check-run posting/webhook merge blocking requires GitHub App/check-run permissions (not auto-claimed). Webhook endpoint exists: <code>/api/integrations/github/webhook</code>.</p>
+      <p className="muted small" style={{marginTop:10}}>Webhook endpoint: <code>/api/integrations/github/webhook</code> (signature-verified when <code>GITHUB_WEBHOOK_SECRET</code> is set). Check-run posting is attempted only when requested and requires token permission (checks:write); failures are returned honestly.</p>
     </Panel>
   </div>;
 }

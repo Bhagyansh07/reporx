@@ -1,3 +1,4 @@
+from app.core.config import clear_settings_cache
 from app.services.github_integration import analyze_pr_changes, verify_webhook_signature
 
 
@@ -24,4 +25,15 @@ def test_analyze_pr_changes_detects_risky_added_lines():
 
 def test_verify_webhook_signature_false_without_secret(monkeypatch):
     monkeypatch.delenv('GITHUB_WEBHOOK_SECRET', raising=False)
+    clear_settings_cache()
     assert verify_webhook_signature(b'{}', 'sha256=abc') is False
+
+
+def test_verify_webhook_signature_accepts_valid_hmac(monkeypatch):
+    monkeypatch.setenv('GITHUB_WEBHOOK_SECRET', 'topsecret')
+    clear_settings_cache()
+    import hashlib, hmac
+    body = b'{"action":"opened"}'
+    sig = 'sha256=' + hmac.new(b'topsecret', body, hashlib.sha256).hexdigest()
+    assert verify_webhook_signature(body, sig) is True
+    assert verify_webhook_signature(body, 'sha256=deadbeef') is False

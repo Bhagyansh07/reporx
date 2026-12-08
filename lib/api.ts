@@ -400,7 +400,7 @@ export const api = {
   githubStatus(): Promise<any> {
     return request('/integrations/github/status').then(asJson<any>);
   },
-  analyzeGithubPr(token: string, body: { repo_url: string; pr_number: number }): Promise<any> {
+  analyzeGithubPr(token: string, body: { repo_url: string; pr_number: number; post_check_run?: boolean }): Promise<any> {
     return request('/integrations/github/pr/analyze', { token, method: 'POST', body }).then(asJson<any>);
   },
 

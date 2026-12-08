@@ -47,6 +47,14 @@ async def get_json(client: httpx.AsyncClient, path: str) -> Any:
     return r.json()
 
 
+async def post_json(client: httpx.AsyncClient, path: str, payload: dict[str, Any]) -> Any:
+    r = await client.post(f"{API}{path}", headers=_headers(), json=payload, timeout=30)
+    if r.status_code >= 400:
+        detail = r.text[:300]
+        raise RuntimeError(f"GitHub API {r.status_code}: {detail}")
+    return r.json()
+
+
 async def fetch_pr(repo_url: str, pr_number: int) -> dict[str, Any]:
     if not configured():
         return {"configured": False, "status": "not_configured", "message": "GITHUB_TOKEN not configured. PR analysis unavailable."}
@@ -138,3 +146,25 @@ def verify_webhook_signature(body: bytes, signature_256: str | None) -> bool:
         return False
     expected = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature_256)
+
+
+async def create_check_run(*, repo_url: str, head_sha: str, name: str = "RepoRx Merge Guard", conclusion: str, summary: str, details: str = "") -> dict[str, Any]:
+    if not configured():
+        return {"configured": False, "status": "not_configured", "message": "GITHUB_TOKEN not configured. Cannot create check run."}
+    if conclusion not in {"success", "failure", "neutral", "cancelled", "skipped", "timed_out", "action_required"}:
+        return {"configured": True, "status": "invalid_request", "message": "Invalid check-run conclusion."}
+    owner, repo = parse_repo(repo_url)
+    payload = {
+        "name": name,
+        "head_sha": head_sha,
+        "status": "completed",
+        "conclusion": conclusion,
+        "output": {"title": name, "summary": summary[:65535], "text": (details[:65535] if details else None)},
+    }
+    async with httpx.AsyncClient(follow_redirects=True) as client:
+        try:
+            data = await post_json(client, f"/repos/{owner}/{repo}/check-runs", payload)
+            return {"configured": True, "status": "created", "check_run_id": data.get("id"), "html_url": data.get("html_url"), "conclusion": data.get("conclusion")}
+        except Exception as e:
+            return {"configured": True, "status": "error", "message": str(e)[:300], "note": "Token may lack checks:write permission or repo access."}
+
