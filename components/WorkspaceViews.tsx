@@ -57,17 +57,29 @@ export function OverviewView() {
 }
 
 export function ArchitectureView() {
-  const { token, projectId } = useTokenProject();
+  const { token, projectId, w } = useTokenProject();
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
+  const [selected, setSelected] = useState<any>(null);
+  const [fileContent, setFileContent] = useState<any>(null);
   useEffect(() => { if (token && projectId) api.getProjectIntelligence(token, projectId).then(setData).catch(e=>setErr(String(e))); }, [token, projectId]);
   const graph = data?.graph || {nodes:[], edges:[]};
-  const m = data?.codebase_map || {};
+  const m = { routes: data?.routes||[], models: data?.models||[], dependencies: { external: (data?.imports||[]).map((x:any)=>x.to).filter((v:any,i:number,a:any[])=>typeof v==='string' && !v.startsWith('.') && a.indexOf(v)===i).slice(0,50) } };
   const nodes = (graph.nodes||[]).filter((n:any)=>!filter || JSON.stringify(n).toLowerCase().includes(filter.toLowerCase()));
   const edges = (graph.edges||[]).filter((e:any)=>!filter || JSON.stringify(e).toLowerCase().includes(filter.toLowerCase()));
+  const loadFile = async (path?: string) => {
+    if (!token || !projectId || !path) return;
+    try {
+      const imports = await api.imports(token, projectId);
+      const latest = (imports||[])[0];
+      if (!latest) { setFileContent({error:'No import found'}); return; }
+      const f = await api.getImportFile(token, latest.id, path);
+      setFileContent(f);
+    } catch (e:any) { setFileContent({error:String(e?.message||e)}); }
+  };
   return <div className="view">
-    <ViewHead code="02" title="Architecture" description="Static architecture extracted from the imported code (AST/heuristics). Inferred relationships are labeled." />
+    <ViewHead code="02" title="Architecture" description="Static architecture extracted from imported code (AST/heuristics). Inferred relationships are labeled. Click a node for drill-down." />
     {!projectId && <Panel title="No project selected"><p className="muted">Select a project first.</p></Panel>}
     {err && <Panel title="Error"><pre className="code-block">{err}</pre></Panel>}
     {data && <>
@@ -75,15 +87,25 @@ export function ArchitectureView() {
         <Panel title="Graph (real extracted)" actions={<input className="input" style={{maxWidth:260}} placeholder="Filter nodes/edges..." value={filter} onChange={e=>setFilter(e.target.value)} />}>
           <div className="muted small">Nodes: {graph.nodes?.length||0} ? Edges: {graph.edges?.length||0} ? {(graph.edges||[]).filter((e:any)=>e.inferred).length} inferred (labeled)</div>
           <div className="graph-list">
-            {nodes.slice(0,100).map((n:any)=> <div key={n.id} className="graph-node"><span className="mono">{String(n.kind||'node')}</span> ? {n.label}<div className="muted small">{n.file||''}{n.framework?` ? ${n.framework}`:''}</div></div>)}
+            {nodes.slice(0,120).map((n:any)=> <button key={n.id} className="graph-node" style={{textAlign:'left', cursor:'pointer', width:'100%'}} onClick={()=>{ setSelected(n); setFileContent(null); if(n.file||n.path) void loadFile(n.file||n.path); }}>
+              <span className="mono">{String(n.kind||'node')}</span> ? {n.label}
+              <div className="muted small">{n.file||n.path||''}{n.line?`:${n.line}`:''}{n.framework?` ? ${n.framework}`:''}{n.inferred?' ? inferred':''}</div>
+            </button>)}
             {nodes.length===0 && <div className="muted small">No nodes match the filter.</div>}
           </div>
         </Panel>
-        <Panel title="Relationships">
-          <ul className="list">
-            {edges.slice(0,150).map((e:any,i:number)=> <li key={i}><span className="mono">{e.from}</span> ? <span className="mono">{e.to}</span> <span className="muted">({e.kind}{e.inferred?' ? inferred':''})</span></li>)}
-            {(!edges||edges.length===0) && <li className="muted">No relationships extracted.</li>}
-          </ul>
+        <Panel title="Node drill-down / source">
+          {!selected ? <p className="muted">Click a node to inspect evidence and source location.</p> : <div className="muted small">
+            <div><strong>{selected.label}</strong> <Badge tone={selected.inferred?'warn':'good'}>{selected.inferred?'inferred':'evidence'}</Badge></div>
+            <div>Kind: <span className="mono">{selected.kind}</span></div>
+            <div>File: <span className="mono">{selected.file||selected.path||'n/a'}</span>{selected.line?`:${selected.line}`:''}</div>
+            <div>Evidence: {selected.evidence || 'n/a'} ? Confidence: {selected.confidence || 'n/a'}</div>
+          </div>}
+          {fileContent?.content && <pre className="code-block" style={{marginTop:10, maxHeight:260}}>{String(fileContent.content).split('\n').slice(Math.max(0,(selected?.line||1)-20), (selected?.line||1)+40).join('\n')}</pre>}
+          {fileContent?.error && <p className="muted" style={{marginTop:8}}>{fileContent.error}</p>}
+          <div style={{marginTop:10}}><strong className="muted small">Relationships</strong>
+            <ul className="list">{edges.filter((e:any)=>selected && (e.from===selected.id || e.to===selected.id)).slice(0,40).map((e:any,i:number)=><li key={i}><span className="mono">{e.from}</span> ? <span className="mono">{e.to}</span> <span className="muted">({e.kind}{e.inferred?' ? inferred':''})</span></li>)}</ul>
+          </div>
         </Panel>
       </div>
       <div className="grid2">
@@ -99,7 +121,7 @@ export function ArchitectureView() {
       </div>
       <Panel title="Limitations / evidence">
         <ul className="list">{(data.limitations||[]).map((x:string,i:number)=><li key={i}>{x}</li>)}</ul>
-        <p className="muted small">Generated: {formatDate(data.generated_at)} ? Mode: {data.mode} ? Source: {data.source || 'static'}</p>
+        <p className="muted small">Mode: {graph.mode || data.mode} ? Symbols: {data.index_meta?.symbols_indexed ?? (data.symbols||[]).length} ? Calls: {data.index_meta?.calls_indexed ?? (data.calls||[]).length} ? Call edges: {data.call_edges_count ?? 0}</p>
       </Panel>
     </>}
   </div>;

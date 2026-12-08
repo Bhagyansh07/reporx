@@ -391,6 +391,9 @@ export const api = {
   getTraceSummary(token: string, runId: string): Promise<any> {
     return request(`/runs/${runId}/traces/summary`, { token }).then(asJson<any>);
   },
+  getImportFile(token: string, importId: string, path: string): Promise<{ path: string; content: string; truncated?: boolean; binary?: boolean }> {
+    return request(`/imports/${importId}/file?path=${encodeURIComponent(path)}`, { token }).then(asJson<any>);
+  },
   getScanHistory(token: string, runId: string): Promise<any[]> {
     return request(`/runs/${runId}/security/scans`, { token }).then(asJson<any[]>);
   },
