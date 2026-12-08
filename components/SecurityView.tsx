@@ -241,9 +241,9 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
 
 
 
-      <Panel title="Guided Fix (review only) / runtime traces">
-        <p className="muted small">Guided Fix generates a reviewable plan only. No code is auto-applied, no tests/rescan are claimed unless actually run. Comparison: <code>/api/runs/:id/security/compare</code>. Traces: <code>GET/POST /api/runs/:id/traces</code> (real ingested spans only).</p>
-        {fixPlan && <pre className="code-block" style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(fixPlan, null, 2)}</pre>}
+      <Panel title="Guided Fix plan / evidence">
+        <p className="muted small">Guided Fix generates a reviewable diff plan from real imported source. "Apply in isolated copy" applies only to a temporary copy (original import is never mutated), then runs allowlisted tests/rescan when requested and reports evidence.</p>
+        {fixPlan ? <pre className="code-block" style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(fixPlan, null, 2)}</pre> : <p className="muted">No guided fix plan generated yet.</p>}
       </Panel>
     </div>
   );

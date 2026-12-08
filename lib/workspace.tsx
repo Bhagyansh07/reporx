@@ -308,6 +308,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const [meta, health] = await Promise.all([api.meta(), api.health()]);
       patch({ meta, health });
 
+      // If a real auth token was stored (Supabase login), prefer it.
+      const stored = typeof window !== 'undefined' ? window.localStorage.getItem('reporx.token') : null;
+      if (stored) {
+        try {
+          const user = await api.me(stored);
+          patch({ token: stored, user });
+          await loadWorkspace(stored, meta);
+          patch({ status: 'ready', mode: meta.features.database ? 'db' : 'preview' });
+          return;
+        } catch {
+          // fall through to demo/auth mode
+          if (typeof window !== 'undefined') window.localStorage.removeItem('reporx.token');
+        }
+      }
+
       if (!meta.demo_mode) {
         patch({ status: 'ready', mode: 'auth' });
         return;

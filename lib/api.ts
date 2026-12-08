@@ -370,8 +370,12 @@ export const api = {
   aiReview(token: string, projectId: string, body: { question: string; provider_mode?: string }): Promise<any> {
     return request(`/projects/${projectId}/ai-review`, { token, method: 'POST', body }).then(asJson<any>);
   },
-  guidedFix(token: string, findingId: string): Promise<any> {
-    return request(`/security/findings/${findingId}/guided-fix`, { token, method: 'POST' }).then(asJson<any>);
+  guidedFix(token: string, findingId: string, opts?: { apply?: boolean; run_tests?: string }): Promise<any> {
+    const params = new URLSearchParams();
+    if (opts?.apply) params.set('apply', 'true');
+    if (opts?.run_tests) params.set('run_tests', opts.run_tests);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return request(`/security/findings/${findingId}/guided-fix${qs}`, { token, method: 'POST' }).then(asJson<any>);
   },
   getProjectSbom(token: string, projectId: string): Promise<any> {
     return request(`/projects/${projectId}/sbom`, { token }).then(asJson<any>);

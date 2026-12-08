@@ -14,6 +14,7 @@ export function OverviewView() {
   const { token, projectId, w } = useTokenProject();
   const [intel, setIntel] = useState<any>(null);
   useEffect(() => { if (token && projectId) api.getProjectIntelligence(token, projectId).then(setIntel).catch(()=>{}); }, [token, projectId]);
+  const map = intel?.codebase_map;
   return <div className="view">
     <ViewHead code="01" title="Overview" description="Real project state. Nothing here is simulated unless explicitly labeled." />
     <div className="grid2">
@@ -21,138 +22,139 @@ export function OverviewView() {
         <p><strong>{w.activeProject?.name || 'No project selected'}</strong></p>
         <p className="muted small">ID: {projectId || '?'}</p>
         <p className="muted small">Imports: {(w.imports||[]).length} ? Runs: {(w.runs||[]).length}</p>
+        <p className="muted small" style={{marginTop:8}}>Use the Projects view to import a ZIP/GitHub repo, then run scans and review evidence.</p>
       </Panel>
       <Panel title="Codebase snapshot (static)">
         {intel ? <div className="muted small">
-          <div><strong>Files:</strong> {intel.files} ? <strong>Languages:</strong> {(intel.languages||[]).join(', ')||'unknown'}</div>
-          <div><strong>Frameworks:</strong> {(intel.frameworks||[]).map((f:any)=>f.name+` (${f.confidence})`).join(', ')||'none detected'}</div>
-          <div><strong>Routes:</strong> {(intel.routes||[]).length} ? <strong>Models:</strong> {(intel.models||[]).length} ? <strong>Symbols:</strong> {(intel.symbols||[]).length}</div>
-          <div><strong>Graph:</strong> {(intel.graph?.nodes||[]).length} nodes / {(intel.graph?.edges||[]).length} edges</div>
-          {(intel.limitations||[]).slice(0,2).map((l:string)=><div key={l}>? {l}</div>)}
-        </div> : <p className="muted small">Select a project and import code to see real intelligence.</p>}
+          <div><strong>Files:</strong> {map?.total_files ?? 0} (showing {map?.files?.length ?? 0})</div>
+          <div><strong>Languages:</strong> {Object.keys(map?.languages||{}).join(', ') || 'unknown'}</div>
+          <div><strong>Routes:</strong> {(map?.routes||[]).length} ? <strong>Models:</strong> {(map?.models||[]).length}</div>
+          <div><strong>Graph:</strong> {intel.graph?.node_count||0} nodes ? {intel.graph?.edge_count||0} edges</div>
+          <div style={{marginTop:8}}><Badge tone={intel.status==='indexed'?'good':'warn'}>{intel.status || 'unknown'}</Badge> <span className="muted">mode: {intel.mode}</span></div>
+        </div> : <p className="muted">Select a project to load indexed codebase intelligence.</p>}
       </Panel>
     </div>
-  </div>;
-}
-
-function GraphView({ graph }: { graph: any }) {
-  const nodes = (graph?.nodes || []).slice(0, 60);
-  const edges = (graph?.edges || []).slice(0, 120);
-  const W = 900, H = 420;
-  // deterministic circular layout by kind
-  const groups: Record<string, any[]> = {};
-  for (const n of nodes) { (groups[n.kind] = groups[n.kind] || []).push(n); }
-  const kinds = Object.keys(groups);
-  const pos: Record<string, {x:number;y:number}> = {};
-  kinds.forEach((k, gi) => {
-    const cx = 140 + (gi % 4) * 200;
-    const cy = 100 + Math.floor(gi / 4) * 180;
-    const arr = groups[k];
-    arr.forEach((n, i) => {
-      const r = Math.min(70, 18 + arr.length * 4);
-      const a = (Math.PI * 2 * i) / Math.max(1, arr.length);
-      pos[n.id] = { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r };
-    });
-  });
-  const color = (kind:string) => kind==='route' ? '#c9a227' : kind==='model' ? '#4aa36a' : kind==='external-module' ? '#888' : kind==='directory' ? '#6b8afd' : '#cfd6e4';
-  return <div style={{overflow:'auto', border:'1px solid rgba(255,255,255,0.08)', borderRadius:8}}>
-    <svg width={W} height={H} style={{background:'rgba(0,0,0,0.12)'}}>
-      {edges.map((e:any,i:number)=>{ const a=pos[e.from], b=pos[e.to]; if(!a||!b) return null;
-        return <g key={i}><line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="rgba(255,255,255,0.18)" strokeWidth={1} /><title>{e.kind} ({e.confidence||'n/a'}) {e.evidence||''}</title></g>; })}
-      {nodes.map((n:any)=>{ const p=pos[n.id]; if(!p) return null; return <g key={n.id}>
-        <circle cx={p.x} cy={p.y} r={10} fill={color(n.kind)} fillOpacity={0.18} stroke={color(n.kind)} />
-        <text x={p.x+12} y={p.y+4} fontSize="9" fill="#d7dde7">{String(n.label).slice(0,24)}</text>
-        <title>{n.kind}: {n.label} ({n.confidence||'n/a'}) {n.path||n.file||''}</title>
-      </g>; })}
-    </svg>
+    <Panel title="Latest scan evidence">
+      {w.scan ? <div className="muted small">
+        <div>Status: <Badge tone={w.scan.status==='passed'?'good':w.scan.status==='blocked'?'bad':'warn'}>{w.scan.status}</Badge> ? simulated: {String(w.scan.simulated ?? false)}</div>
+        <div>Findings: C {w.scan.critical} / H {w.scan.high} / M {w.scan.medium} / L {w.scan.low}</div>
+        <div>Scanners: {(w.scan.scanners||[]).map((s:any)=>`${s.name}:${s.status}${s.real===false?'(not-run)':''}`).join(', ') || 'none'}</div>
+        <div className="muted" style={{marginTop:6}}>Evidence: {w.scan.message || w.scan.warning || 'See scanner statuses for real execution details.'}</div>
+      </div> : <p className="muted">No scan run in this session. Run a scan from Security &amp; Quality.</p>}
+    </Panel>
+    <Panel title="Limitations (honest)">
+      <ul className="list">
+        {(intel?.limitations?.length ? intel.limitations : [
+          'Architecture/graph is static extraction (AST/heuristics), not a full compiler/runtime index.',
+          'AI review is context-grounded only when a real LLM provider is configured; otherwise it is explicitly labeled fallback.',
+          'Guided fixes are reviewable plans/applied only to an isolated temp copy; original import is never mutated automatically.',
+          'Runtime view shows only real ingested OpenTelemetry traces; no fake runtime graph is generated.',
+          'GitHub PR/Merge Guard actions require configured credentials and are shown as unavailable when not configured.',
+        ]).slice(0,8).map((x:string,i:number)=><li key={i}>{x}</li>)}
+      </ul>
+    </Panel>
   </div>;
 }
 
 export function ArchitectureView() {
   const { token, projectId } = useTokenProject();
-  const [intel, setIntel] = useState<any>(null);
-  const [err, setErr] = useState('');
-  const [selected, setSelected] = useState<any>(null);
-  useEffect(() => { if (token && projectId) api.getProjectIntelligence(token, projectId).then(setIntel).catch((e:any)=>setErr(e.message||String(e))); }, [token, projectId]);
-  const graph = intel?.graph;
+  const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+  useEffect(() => { if (token && projectId) api.getProjectIntelligence(token, projectId).then(setData).catch(e=>setErr(String(e))); }, [token, projectId]);
+  const graph = data?.graph || {nodes:[], edges:[]};
+  const m = data?.codebase_map || {};
+  const nodes = (graph.nodes||[]).filter((n:any)=>!filter || JSON.stringify(n).toLowerCase().includes(filter.toLowerCase()));
+  const edges = (graph.edges||[]).filter((e:any)=>!filter || JSON.stringify(e).toLowerCase().includes(filter.toLowerCase()));
   return <div className="view">
-    <ViewHead code="02" title="Architecture" description="Static, evidence-based graph from imported source. Not runtime tracing." />
-    {err && <p className="boot-error">{err}</p>}
-    <Panel title="Architecture graph (real static evidence)">
-      {!graph ? <p className="muted small">No import/intelligence loaded.</p> : <>
-        <p className="muted small">{graph.nodes?.length||0} nodes ? {graph.edges?.length||0} edges ? mode: {graph.mode} ? simulated: {String(graph.simulated)}. Hover nodes/edges for evidence.</p>
-        <GraphView graph={graph} />
-        <div style={{marginTop:10, maxHeight:180, overflow:'auto', fontSize:12}}>
-          {(graph.edges||[]).slice(0,80).map((e:any,i:number)=><div key={i} className="muted small"><code>{e.from}</code> ? <code>{e.to}</code> <Badge tone={e.confidence==='high'?'good':e.confidence==='medium'?'warn':'muted'}>{e.kind}</Badge> <span className="muted">({e.confidence||'n/a'}; {e.evidence||'n/a'})</span></div>)}
-        </div>
-      </>}
-    </Panel>
-    <div className="grid2">
-      <Panel title="Routes / Entrypoints">
-        <p className="muted small"><strong>Routes</strong></p>
-        {(intel?.routes||[]).slice(0,40).map((r:any,i:number)=><div key={i} className="muted small" onClick={()=>setSelected(r)} style={{cursor:'pointer'}}><code>{r.method} {r.path}</code> ? {r.file} <span className="muted">({r.confidence})</span></div>)}
-        <p className="muted small" style={{marginTop:10}}><strong>Entrypoints</strong></p>
-        {(intel?.entrypoints||[]).slice(0,20).map((e:any,i:number)=><div key={i} className="muted small"><code>{e.file}</code> <span className="muted">({e.confidence})</span></div>)}
+    <ViewHead code="02" title="Architecture" description="Static architecture extracted from the imported code (AST/heuristics). Inferred relationships are labeled." />
+    {!projectId && <Panel title="No project selected"><p className="muted">Select a project first.</p></Panel>}
+    {err && <Panel title="Error"><pre className="code-block">{err}</pre></Panel>}
+    {data && <>
+      <div className="grid2">
+        <Panel title="Graph (real extracted)" actions={<input className="input" style={{maxWidth:260}} placeholder="Filter nodes/edges..." value={filter} onChange={e=>setFilter(e.target.value)} />}>
+          <div className="muted small">Nodes: {graph.nodes?.length||0} ? Edges: {graph.edges?.length||0} ? {(graph.edges||[]).filter((e:any)=>e.inferred).length} inferred (labeled)</div>
+          <div className="graph-list">
+            {nodes.slice(0,100).map((n:any)=> <div key={n.id} className="graph-node"><span className="mono">{String(n.kind||'node')}</span> ? {n.label}<div className="muted small">{n.file||''}{n.framework?` ? ${n.framework}`:''}</div></div>)}
+            {nodes.length===0 && <div className="muted small">No nodes match the filter.</div>}
+          </div>
+        </Panel>
+        <Panel title="Relationships">
+          <ul className="list">
+            {edges.slice(0,150).map((e:any,i:number)=> <li key={i}><span className="mono">{e.from}</span> ? <span className="mono">{e.to}</span> <span className="muted">({e.kind}{e.inferred?' ? inferred':''})</span></li>)}
+            {(!edges||edges.length===0) && <li className="muted">No relationships extracted.</li>}
+          </ul>
+        </Panel>
+      </div>
+      <div className="grid2">
+        <Panel title="Routes / entrypoints">
+          <ul className="list">{(m.routes||[]).slice(0,50).map((r:any,i:number)=><li key={i}><span className="mono">{r.framework}</span> {r.method||''} {r.path} <span className="muted">({r.file}{r.line?':'+r.line:''}{r.handler?' ? '+r.handler:''})</span></li>)}{(!m.routes||m.routes.length===0)&&<li className="muted">No routes detected by static scan.</li>}</ul>
+        </Panel>
+        <Panel title="Data models / imports">
+          <div className="muted small">Models</div>
+          <ul className="list">{(m.models||[]).slice(0,40).map((mo:any,i:number)=><li key={i}><span className="mono">{mo.kind}</span> {mo.name} <span className="muted">({mo.file})</span></li>)}{(!m.models||m.models.length===0)&&<li className="muted">No models detected.</li>}</ul>
+          <div className="muted small" style={{marginTop:8}}>External deps (sample)</div>
+          <div className="chips">{(m.dependencies?.external||[]).slice(0,50).map((d:string)=><span key={d} className="chip">{d}</span>)}</div>
+        </Panel>
+      </div>
+      <Panel title="Limitations / evidence">
+        <ul className="list">{(data.limitations||[]).map((x:string,i:number)=><li key={i}>{x}</li>)}</ul>
+        <p className="muted small">Generated: {formatDate(data.generated_at)} ? Mode: {data.mode} ? Source: {data.source || 'static'}</p>
       </Panel>
-      <Panel title="Models / Selected detail">
-        <p className="muted small"><strong>Models</strong></p>
-        {(intel?.models||[]).slice(0,40).map((m:any,i:number)=><div key={i} className="muted small" onClick={()=>setSelected(m)} style={{cursor:'pointer'}}><code>{m.name}</code> ? {m.file} <span className="muted">({m.confidence})</span></div>)}
-        {selected && <pre className="muted small" style={{marginTop:10, whiteSpace:'pre-wrap'}}>{JSON.stringify(selected, null, 2)}</pre>}
+    </>}
+  </div>;
+}
+
+export function HistoryView() {
+  const { token, projectId, w } = useTokenProject();
+  const [scans, setScans] = useState<any[]>([]);
+  const [cmp, setCmp] = useState<any>(null);
+  useEffect(() => {
+    const runId = w.activeRun?.id;
+    if (token && runId) { api.getScanHistory(token, runId).then(setScans).catch(()=>{}); api.compareScans(token, runId).then(setCmp).catch(()=>{}); }
+  }, [token, w.activeRun?.id]);
+  return <div className="view">
+    <ViewHead code="06" title="History & Reports" description="Real scan/run history from the database. Comparisons use stored per-scan snapshots when available." />
+    <div className="grid2">
+      <Panel title="Runs">
+        <ul className="list">{(w.runs||[]).slice(0,20).map((r:any)=><li key={r.id}><span className="mono">{String(r.id).slice(0,8)}</span> ? <Badge tone={r.status==='passed'?'good':r.status==='blocked'?'bad':'warn'}>{r.status}</Badge> <span className="muted">{formatDate(r.started_at)}</span></li>)}{(!w.runs||w.runs.length===0)&&<li className="muted">No runs yet.</li>}</ul>
+      </Panel>
+      <Panel title="Scan history (active run)">
+        <ul className="list">{scans.map((s:any)=><li key={s.id}><span className="mono">{String(s.id).slice(0,8)}</span> ? {s.scope} ? <StatusDot tone={s.status==='passed'?'good':s.status==='blocked'?'bad':'warn'} /> {s.status} ? {s.critical}C/{s.high}H/{s.medium}M/{s.low}L ? {formatDate(s.created_at)}</li>)}{scans.length===0&&<li className="muted">No scans yet. Run a scan from Security &amp; Quality.</li>}</ul>
       </Panel>
     </div>
-    <Panel title="Limitations (honest)">
-      {(intel?.limitations||['No import loaded.']).map((l:string)=><div key={l} className="muted small">? {l}</div>)}
+    <Panel title="Baseline comparison (latest two scans)">
+      {cmp ? <div className="muted small">
+        <div>Status: <Badge tone={cmp.status==='snapshot_diff'?'good':'warn'}>{cmp.status}</Badge></div>
+        <div>Baseline: <span className="mono">{String(cmp.baseline_scan_id||'').slice(0,8)}</span> ? Current: <span className="mono">{String(cmp.current_scan_id||'').slice(0,8)}</span></div>
+        <div style={{marginTop:6}}>New: {cmp.summary?.new ?? 0} ? Resolved: {cmp.summary?.resolved ?? 0} ? Recurring: {cmp.summary?.recurring ?? 0}</div>
+        {cmp.baseline && <div className="muted">Baseline: {cmp.baseline.critical}C/{cmp.baseline.high}H/{cmp.baseline.medium}M/{cmp.baseline.low}L</div>}
+        {cmp.current && <div className="muted">Current: {cmp.current.critical}C/{cmp.current.high}H/{cmp.current.medium}M/{cmp.current.low}L</div>}
+        {(cmp.limitations||[]).length>0 && <div style={{marginTop:8}}><strong>Limitations:</strong> {(cmp.limitations||[]).join(' ')}</div>}
+      </div> : <p className="muted">Select a run with scans to compare.</p>}
+    </Panel>
+    <Panel title="Reports / exports">
+      <p className="muted small">JSON and SARIF exports, plus HTML/JSON/PDF run reports are available in the Security view for the active run. SBOM is available from the API when a project import exists.</p>
+      {projectId && token && <p className="muted small">SBOM endpoint: <span className="mono">/api/projects/{projectId}/sbom</span> (authenticated).</p>}
     </Panel>
   </div>;
 }
 
 export function RuntimeView() {
   const { token, w } = useTokenProject();
+  const [traces, setTraces] = useState<any[]>([]);
+  const [err, setErr] = useState<string|null>(null);
   const runId = w.activeRun?.id;
-  const [traces, setTraces] = useState<any>(null);
-  async function load(){ if(token && runId) setTraces(await api.getTraces(token, runId)); }
+  useEffect(() => { if (token && runId) api.getTraces(token, runId).then(d=>setTraces(d.traces||[])).catch(e=>setErr(String(e))); }, [token, runId]);
   return <div className="view">
-    <ViewHead code="05" title="Runtime Intelligence" description="Shows only real ingested traces. No fake runtime data." />
-    <Panel title="Traces">
-      <div className="actions" style={{marginBottom:10}}><button className="btn btn-secondary btn-sm" onClick={()=>void load()} disabled={!token||!runId}>Load traces</button></div>
-      {!runId && <p className="muted small">Select a run first.</p>}
-      {traces && <p className="muted small">Ingested spans: {traces.count}. {traces.count? '':'No runtime data ingested yet.'}</p>}
-      {traces?.traces?.slice(0,50).map((t:any)=><div key={t.id} className="muted small"><code>{t.operation}</code> ? {t.service} ? {t.duration_ms}ms ? {t.status}</div>)}
-      <p className="muted small" style={{marginTop:10}}>Ingest via POST <code>/api/runs/:id/traces/ingest</code> with OTEL-like spans. External collector config is environment-specific and documented.</p>
+    <ViewHead code="05" title="Runtime & Observability" description="Shows real ingested OpenTelemetry-compatible traces only. No simulated runtime graphs." />
+    {!runId && <Panel title="No active run"><p className="muted">Select a run to view traces.</p></Panel>}
+    {err && <Panel title="Trace load error"><pre className="code-block">{err}</pre></Panel>}
+    <Panel title="Ingested traces">
+      {traces.length===0 ? <p className="muted">No traces ingested yet. POST real OTEL-like spans to <span className="mono">/api/runs/{'{run_id}'}/traces</span>.</p> :
+        <ul className="list">{traces.map((t:any)=><li key={t.trace_id} style={{marginBottom:8}}><span className="mono">{String(t.trace_id).slice(0,16)}</span> ? {t.span_count} spans ? {t.total_duration_ms}ms ? errors {t.error_count}</li>)}</ul>}
+      <p className="muted small" style={{marginTop:8}}>Traces shown: {traces.length} (real ingested only).</p>
     </Panel>
-  </div>;
-}
-
-export function HistoryView() {
-  const { token, projectId, w } = useTokenProject();
-  const runId = w.activeRun?.id;
-  const [compare, setCompare] = useState<any>(null);
-  const [report, setReport] = useState<any>(null);
-  async function loadCompare(){ if(token && runId) setCompare(await api.compareScans(token, runId)); }
-  async function loadReport(){
-    if(!token || !runId) return;
-    const res = await fetch((process.env.NEXT_PUBLIC_API_URL ?? '') + `/api/runs/${runId}/report?format=json`, { headers: { Authorization: `Bearer ${token}` }});
-    setReport(await res.json());
-  }
-  return <div className="view">
-    <ViewHead code="06" title="History & Reports" description="Real run/scan history and exportable reports." />
-    <div className="grid2">
-      <Panel title="Runs">
-        {(w.runs||[]).slice(0,20).map((r:any)=><div key={r.id} className="muted small"><StatusDot tone={r.status==='passed'?'good':r.status==='failed'?'bad':'warn'} /> <code>{r.id.slice(0,8)}</code> {r.status} ? proof {r.proof_score ?? '?'} ? {formatDate(r.started_at)}</div>)}
-        {!((w.runs||[]).length) && <p className="muted small">No runs yet.</p>}
-      </Panel>
-      <Panel title="Reports / Comparison">
-        <div className="actions" style={{marginBottom:10}}>
-          <button className="btn btn-secondary btn-sm" onClick={()=>void loadReport()} disabled={!token||!runId}>Load report JSON</button>
-          <button className="btn btn-subtle btn-sm" onClick={()=>void loadCompare()} disabled={!token||!runId}>Compare scans</button>
-          {runId && <a className="btn btn-subtle btn-sm" href={`/api/runs/${runId}/report?format=html`} target="_blank" rel="noreferrer">Open HTML report</a>}
-          {runId && <a className="btn btn-subtle btn-sm" href={`/api/runs/${runId}/report?format=pdf`} target="_blank" rel="noreferrer">Open PDF</a>}
-          {runId && <a className="btn btn-subtle btn-sm" href={`/api/runs/${runId}/security/findings/export?format=sarif`} target="_blank" rel="noreferrer">SARIF</a>}
-        </div>
-        {compare && <pre className="muted small" style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(compare,null,2)}</pre>}
-        {report && <pre className="muted small" style={{whiteSpace:'pre-wrap', maxHeight:260, overflow:'auto'}}>{JSON.stringify(report,null,2)}</pre>}
-      </Panel>
-    </div>
   </div>;
 }
 
@@ -160,18 +162,30 @@ export function IntegrationsView() {
   const { w } = useTokenProject();
   const meta = w.meta;
   return <div className="view">
-    <ViewHead code="07" title="Integrations & Merge Guard" description="Only configured integrations are reported as connected." />
+    <ViewHead code="07" title="Integrations" description="Real integration status from server config. Missing credentials are shown as unavailable/not configured." />
     <div className="grid2">
       <Panel title="Configured status">
-        <div className="muted small"><strong>LLM:</strong> {meta?.llm?.live ? `live (${meta.llm.mode})` : 'template/simulated (no key configured)'}</div>
-        <div className="muted small"><strong>GitHub:</strong> {meta?.github_configured ? 'configured' : 'not configured (GitHub OAuth/App/webhook required)'}</div>
-        <div className="muted small"><strong>OTel/runtime:</strong> endpoint not configured by default; traces appear only when ingested.</div>
-        <div className="muted small"><strong>Storage:</strong> {meta?.storage || 'local/ephemeral (depends on env)'}</div>
+        <ul className="list">
+          <li>Auth: <Badge tone={meta?.features?.auth?'good':'warn'}>{meta?.features?.auth ? (meta?.auth?.provider || 'configured') : 'demo / not configured'}</Badge></li>
+          <li>Database: <Badge tone={meta?.features?.database?'good':'warn'}>{meta?.features?.database?'configured':'not configured'}</Badge></li>
+          <li>LLM: <Badge tone={meta?.llm?.live?'good':'warn'}>{meta?.llm?.live ? `live (${meta.llm.mode})` : 'not configured / fallback'}</Badge></li>
+          <li>GitHub: <Badge tone={(meta?.providers as any)?.github?'good':'muted'}>{(meta?.providers as any)?.github?'configured':'not configured'}</Badge></li>
+          <li>Sentry: <Badge tone={meta?.features?.sentry?'good':'muted'}>{meta?.features?.sentry?'configured':'not configured'}</Badge></li>
+          <li>Queue/Redis: <Badge tone={meta?.features?.queue?'good':'muted'}>{meta?.features?.queue?'configured':'not configured'}</Badge></li>
+          <li>Object storage (R2): <Badge tone={meta?.features?.r2?'good':'muted'}>{meta?.features?.r2?'configured':'not configured'}</Badge></li>
+          <li>Scanners (local binaries): semgrep={(meta?.scanners as any)?.semgrep?'yes':'no'}, gitleaks={(meta?.scanners as any)?.gitleaks?'yes':'no'}, trivy={(meta?.scanners as any)?.trivy?'yes':'no'}</li>
+        </ul>
       </Panel>
-      <Panel title="Merge Guard (honest)">
-        <p className="muted small">Merge Guard requires a connected GitHub App/webhook and PR payloads. This environment has no GitHub App credentials configured, so PR checks cannot be executed here.</p>
-        <p className="muted small">When configured: run real scan on PR head, compare against baseline, and report pass/fail with evidence. Unsupported/unconfigured states are shown as Not Run.</p>
+      <Panel title="What works now / what needs keys">
+        <ul className="list">
+          <li><strong>Works now:</strong> demo auth, project import, real local scan rules, findings lifecycle, reports, static intelligence graph, guided-fix plan, isolated-copy apply.</li>
+          <li><strong>Needs env/keys:</strong> Supabase hosted auth, real LLM review, GitHub PR/Merge Guard, deployed URL/CORS, Sentry/queue/storage.</li>
+          <li><strong>Safety:</strong> secrets/keys are never printed; set them in Render/Supabase env settings.</li>
+        </ul>
       </Panel>
     </div>
+    <Panel title="Merge Guard / PR analysis">
+      <p className="muted">Merge Guard / PR analysis requires configured GitHub credentials and webhook/app setup. The UI shows real status only; no fake PR checks are displayed.</p>
+    </Panel>
   </div>;
 }
