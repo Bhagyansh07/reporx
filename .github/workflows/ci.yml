@@ -88,7 +88,7 @@ jobs:
       - name: Build image
         run: docker build -t reporx-api:ci backend
       - name: Trivy (HIGH, CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@0.35.0
         with:
           image-ref: reporx-api:ci
           format: table
