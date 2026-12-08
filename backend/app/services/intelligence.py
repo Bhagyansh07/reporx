@@ -162,6 +162,30 @@ def _python_symbols_and_imports(text: str, file_path: str):
     return symbols, imports, calls[:200]
 
 
+def _resolve_js_import(src: str, target: str, path_set: set[str]) -> str | None:
+    if not target.startswith('.'):
+        return None
+    base = PurePosixPath(src).parent
+    cand = (base / target)
+    # normalize
+    parts = []
+    for part in cand.parts:
+        if part == '..':
+            if parts: parts.pop()
+        elif part == '.':
+            continue
+        else:
+            parts.append(part)
+    norm = str(PurePosixPath(*parts)) if parts else ''
+    norm = norm.replace('\\', '/')
+    candidates = [norm, norm + '.ts', norm + '.tsx', norm + '.js', norm + '.jsx', norm + '/index.ts', norm + '/index.tsx', norm + '/index.js']
+    for c in candidates:
+        c = c.replace('\\','/')
+        if c in path_set:
+            return c
+    return None
+
+
 def _build_graph(paths: list[str], imports: list[dict], routes: list[dict], models: list[dict], entrypoints: list[dict]) -> dict:
     nodes = []
     edges = []
@@ -178,28 +202,28 @@ def _build_graph(paths: list[str], imports: list[dict], routes: list[dict], mode
 
     # file nodes for key files
     key_files = [p for p in paths if PurePosixPath(p).name in {"main.py","app.py","server.py","index.ts","index.tsx","package.json","requirements.txt","pyproject.toml"} or p.endswith("route.ts") or p.endswith("routes.py")]
-    for p in key_files[:60]:
+    for p in key_files[:80]:
         add_node(f"file:{p}", PurePosixPath(p).name, "file", path=p, evidence="import-tree", confidence="high")
         top = PurePosixPath(p).parts[0] if len(PurePosixPath(p).parts) > 1 else None
         if top:
             add_node(f"dir:{top}", top, "directory", evidence="import-tree", confidence="high")
             edges.append({"from": f"dir:{top}", "to": f"file:{p}", "kind":"contains", "evidence":"path", "confidence":"high"})
 
-    for r in routes[:60]:
-        rid = f"route:{r.get('method','ANY')}:{r.get('path')}"
+    for r in routes[:80]:
+        rid = f"route:{r.get('method','ANY')}:{r.get('path')}:{r.get('file')}"
         add_node(rid, f"{r.get('method','ANY')} {r.get('path')}", "route", file=r.get('file'), evidence=r.get('evidence'), confidence=r.get('confidence'))
         if r.get('file'):
             add_node(f"file:{r['file']}", PurePosixPath(r['file']).name, "file", path=r['file'], evidence='import-tree', confidence='high')
             edges.append({"from": f"file:{r['file']}", "to": rid, "kind":"defines-route", "evidence":r.get('evidence'), "confidence":r.get('confidence')})
 
-    for m in models[:60]:
+    for m in models[:80]:
         mid = f"model:{m.get('file')}:{m.get('name')}"
         add_node(mid, m.get('name'), "model", file=m.get('file'), evidence=m.get('evidence'), confidence=m.get('confidence'))
         if m.get('file'):
             add_node(f"file:{m['file']}", PurePosixPath(m['file']).name, "file", path=m['file'], evidence='import-tree', confidence='high')
             edges.append({"from": f"file:{m['file']}", "to": mid, "kind":"defines-model", "evidence":m.get('evidence'), "confidence":m.get('confidence')})
 
-    # import edges (only when target resolves to known file-ish module/path)
+    # import edges
     path_set = set(paths)
     py_mod_index = {}
     for p in paths:
@@ -207,13 +231,25 @@ def _build_graph(paths: list[str], imports: list[dict], routes: list[dict], mode
             mod = p[:-3].replace('/', '.').replace('\\', '.')
             py_mod_index[mod] = p
             py_mod_index[PurePosixPath(p).stem] = p
-    for imp in imports[:200]:
+    for imp in imports[:400]:
         src = imp.get('from'); tgt = imp.get('to')
         if not src or not tgt: continue
+        src = src.replace('\\','/')
         src_id = f"file:{src}"
         add_node(src_id, PurePosixPath(src).name, "file", path=src, evidence='import-tree', confidence='high')
-        resolved = py_mod_index.get(tgt) or py_mod_index.get(tgt.split('.')[-1])
+        resolved = None
+        if tgt.startswith('.'):
+            resolved = _resolve_js_import(src, tgt, path_set)
+        else:
+            resolved = py_mod_index.get(tgt) or py_mod_index.get(tgt.split('.')[-1])
+            if not resolved:
+                # try js/ts package-like local path
+                cand = tgt.replace('\\','/')
+                for ext in ['', '.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.tsx']:
+                    if cand+ext in path_set:
+                        resolved = cand+ext; break
         if resolved and resolved in path_set:
+            resolved = resolved.replace('\\','/')
             dst_id = f"file:{resolved}"
             add_node(dst_id, PurePosixPath(resolved).name, "file", path=resolved, evidence='import-tree', confidence='high')
             edges.append({"from": src_id, "to": dst_id, "kind":"imports", "evidence":imp.get('evidence','heuristic'), "confidence":imp.get('confidence','low')})
@@ -223,6 +259,18 @@ def _build_graph(paths: list[str], imports: list[dict], routes: list[dict], mode
                 add_node(ext_id, tgt, "external-module", evidence=imp.get('evidence','heuristic'), confidence='low')
                 edges.append({"from": src_id, "to": ext_id, "kind":"depends-on", "evidence":imp.get('evidence','heuristic'), "confidence":"low"})
 
+    # lightweight route->model name hint edges
+    model_names = { (m.get('name') or '').lower(): m for m in models }
+    for r in routes[:80]:
+        rpath = (r.get('path') or '').lower()
+        for name, m in model_names.items():
+            if name and len(name) > 3 and name.lower() in rpath:
+                rid = f"route:{r.get('method','ANY')}:{r.get('path')}:{r.get('file')}"
+                mid = f"model:{m.get('file')}:{m.get('name')}"
+                add_node(rid, f"{r.get('method','ANY')} {r.get('path')}", "route", file=r.get('file'), evidence=r.get('evidence'), confidence=r.get('confidence'))
+                add_node(mid, m.get('name'), "model", file=m.get('file'), evidence=m.get('evidence'), confidence=m.get('confidence'))
+                edges.append({"from": rid, "to": mid, "kind":"mentions-model", "evidence":"name-match-heuristic", "confidence":"low"})
+
     # dedupe edges
     seen_e=set(); dedup_e=[]
     for e in edges:
@@ -231,8 +279,8 @@ def _build_graph(paths: list[str], imports: list[dict], routes: list[dict], mode
         seen_e.add(k); dedup_e.append(e)
 
     return {
-        "nodes": nodes[:300],
-        "edges": dedup_e[:500],
+        "nodes": nodes[:350],
+        "edges": dedup_e[:700],
         "mode": "static-heuristic-ast",
         "simulated": False,
         "note": "Static graph from imported source (Python AST + path/regex heuristics). Edges include evidence/confidence; unresolved/runtime-only flows may be missing.",

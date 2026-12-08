@@ -228,6 +228,30 @@ async def compare_run_scans(
     db = _require_db(session)
     return await compare_scans(db, tenant_id=principal.tenant_id, run_id=run_id)
 
+@router.get("/security/policy")
+async def get_security_policy(session: DbSession, principal: ViewerPrincipal):
+    db = _require_db(session)
+    from app.models.security import SecurityPolicy
+    row = await db.scalar(select(SecurityPolicy).where(SecurityPolicy.tenant_id == principal.tenant_id))
+    if row is None:
+        return {"tenant_id": str(principal.tenant_id), "scan_policy": {"block_on":["critical","high"], "allow_unavailable": False}, "egress_allowlist": [], "approval_rules": {}, "simulated": False, "source": "defaults"}
+    return {"tenant_id": str(principal.tenant_id), "scan_policy": row.scan_policy, "egress_allowlist": row.egress_allowlist, "approval_rules": row.approval_rules, "source": "database", "simulated": False}
+
+@router.put("/security/policy")
+async def put_security_policy(payload: dict, session: DbSession, principal: EditorPrincipal):
+    db = _require_db(session)
+    from app.models.security import SecurityPolicy
+    row = await db.scalar(select(SecurityPolicy).where(SecurityPolicy.tenant_id == principal.tenant_id))
+    if row is None:
+        row = SecurityPolicy(tenant_id=principal.tenant_id)
+        db.add(row)
+    if "scan_policy" in payload and isinstance(payload["scan_policy"], dict): row.scan_policy = payload["scan_policy"]
+    if "egress_allowlist" in payload and isinstance(payload["egress_allowlist"], list): row.egress_allowlist = [str(x) for x in payload["egress_allowlist"][:200]]
+    if "approval_rules" in payload and isinstance(payload["approval_rules"], dict): row.approval_rules = payload["approval_rules"]
+    await db.flush()
+    return {"ok": True, "tenant_id": str(principal.tenant_id)}
+
+
 @router.get("/runs/{run_id}/security/scans", response_model=list[ScanHistoryOut])
 async def scan_history(
     run_id: UUID,

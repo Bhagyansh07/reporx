@@ -20,6 +20,7 @@ router = APIRouter()
 def _require_db(session):
     if session is None:
         raise ApiError("SERVICE_UNAVAILABLE", "Traces require a configured database.", 503)
+    return session
 
 
 @router.post("/runs/{run_id}/traces/ingest")
