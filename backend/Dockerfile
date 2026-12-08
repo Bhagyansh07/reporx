@@ -13,9 +13,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
+RUN pip install --no-cache-dir --upgrade 'pip>=25.0' 'setuptools>=78.1.1' 'wheel>=0.46.2' \
     && pip install --no-cache-dir --upgrade -r requirements.txt \
-    && pip install --no-cache-dir --upgrade 'urllib3>=2.8.0' 'msgpack>=1.1.2'
+    && pip install --no-cache-dir --upgrade 'urllib3>=2.8.0' 'msgpack>=1.1.2' 'setuptools>=78.1.1'
 
 COPY . .
 RUN chmod +x docker-entrypoint.sh \
