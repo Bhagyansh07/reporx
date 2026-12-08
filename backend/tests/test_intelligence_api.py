@@ -59,6 +59,8 @@ def test_intelligence_sbom_ai_review_and_reports():
         assert any(r.get('path') == '/health' for r in body.get('routes', []))
         assert any(m.get('name') == 'User' for m in body.get('models', []))
         assert body['graph']['nodes']
+        assert body.get('index_meta', {}).get('mode') == 'static-ast+heuristic'
+        assert isinstance(body.get('calls', []), list)
 
         sbom = client.get(f'/api/projects/{pid}/sbom', headers=headers)
         assert sbom.status_code == 200, sbom.text
