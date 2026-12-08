@@ -13,9 +13,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir --upgrade 'pip>=25.0' 'setuptools>=78.1.1' 'wheel>=0.46.2' \
-    && pip install --no-cache-dir --upgrade -r requirements.txt \
-    && pip install --no-cache-dir --upgrade 'urllib3>=2.8.0' 'msgpack>=1.1.2' 'setuptools>=78.1.1'
+# Upgrade packaging tools and remove vulnerable preinstalled setuptools.
+RUN python -m pip install --no-cache-dir --upgrade 'pip>=25.0' 'wheel>=0.46.2' \
+    && python -m pip install --no-cache-dir --upgrade -r requirements.txt \
+    && python -m pip install --no-cache-dir --upgrade 'urllib3>=2.8.0' 'msgpack>=1.1.2' \
+    && python -m pip install --no-cache-dir --force-reinstall --no-deps 'setuptools>=78.1.1' \
+    && find /usr/local -type d -name 'setuptools-70.3.0.dist-info' -prune -exec rm -rf {} + \
+    && find /usr/local -type d -path '*/site-packages/setuptools-70.3.0.dist-info' -prune -exec rm -rf {} + || true
 
 COPY . .
 RUN chmod +x docker-entrypoint.sh \
