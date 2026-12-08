@@ -49,7 +49,6 @@ MODEL_PATTERNS = [
 IMPORT_RE = re.compile(
     r"^\s*(?:from\s+([A-Za-z0-9_\.]+)\s+import|import\s+([A-Za-z0-9_\.]+))", re.MULTILINE
 )
-JS_IMPORT_RE = re.compile(r"from\s+['\"]([^'\"]+)['\"]|require\((['\"])([^'\"]+)['\"]\)")
 
 
 def _safe_read(root, rel_path: str, limit: int = 200_000) -> str | None:
@@ -191,6 +190,87 @@ def _detect_models(files: list[str], root) -> list[dict[str, object]]:
         seen.add(k)
         dedup.append(m)
     return dedup[:200]
+
+
+JS_IMPORT_RE = re.compile(
+    r"from\s+['\"]([^'\"]+)['\"]|require\((['\"])([^'\"]+)['\"]\)|import\s*\(\s*['\"]([^'\"]+)['\"]\s*\)"
+)
+JS_SYMBOL_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\s+([A-Za-z_][A-Za-z0-9_]*)|class\s+([A-Za-z_][A-Za-z0-9_]*)|const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)\s*=>|(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s+)?function\b)",
+    re.MULTILINE,
+)
+
+
+def _js_symbols_and_imports(text: str, file_path: str):
+    symbols = []
+    imports = []
+    calls = []
+    for m in JS_IMPORT_RE.finditer(text):
+        target = m.group(1) or m.group(3) or m.group(4)
+        if target:
+            imports.append(
+                {
+                    "from": file_path,
+                    "to": target,
+                    "kind": "import",
+                    "evidence": "js-import-regex",
+                    "confidence": "high" if target.startswith(".") else "medium",
+                }
+            )
+    for m in JS_SYMBOL_RE.finditer(text):
+        name = next((g for g in m.groups() if g), None)
+        if not name:
+            continue
+        kind = "class" if "class " in m.group(0) else "function"
+        line = text[: m.start()].count("\n") + 1
+        symbols.append(
+            {
+                "name": name,
+                "kind": kind,
+                "file": file_path,
+                "line": line,
+                "end_line": None,
+                "evidence": "js-regex",
+                "confidence": "medium",
+            }
+        )
+    # simple call hints: foo(
+    for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", text):
+        name = m.group(1)
+        if name in {
+            "if",
+            "for",
+            "while",
+            "switch",
+            "catch",
+            "function",
+            "return",
+            "log",
+            "require",
+        }:
+            continue
+        line = text[: m.start()].count("\n") + 1
+        calls.append(
+            {
+                "from_file": file_path,
+                "from_symbol": PurePosixPath(file_path).stem,
+                "to": name,
+                "kind": "call",
+                "line": line,
+                "evidence": "js-regex",
+                "confidence": "low",
+            }
+        )
+    # dedupe
+    seen = set()
+    out = []
+    for c in calls:
+        k = (c["from_file"], c["from_symbol"], c["to"], c.get("line"))
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(c)
+    return symbols[:250], imports[:250], out[:200]
 
 
 def _python_symbols_and_imports(text: str, file_path: str):
@@ -777,38 +857,14 @@ async def project_intelligence(session: AsyncSession, *, tenant_id: UUID, projec
             symbols.extend(sym)
             imports.extend(imps)
             calls.extend(py_calls)
-        elif lp.endswith((".ts", ".tsx", ".js", ".jsx")):
-            text = _safe_read(root, pth, limit=80_000)
+        elif lp.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")):
+            text = _safe_read(root, pth, limit=120_000)
             if not text:
                 continue
-            for m in JS_IMPORT_RE.finditer(text):
-                target = m.group(1) or m.group(3)
-                if target:
-                    imports.append(
-                        {
-                            "from": pth,
-                            "to": target,
-                            "kind": "js-import",
-                            "evidence": "regex",
-                            "confidence": "medium",
-                        }
-                    )
-            for m in re.finditer(
-                r"\bfunction\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(|\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{|\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?\(",
-                text,
-            ):
-                nm = next((g for g in m.groups() if g), None)
-                if nm:
-                    symbols.append(
-                        {
-                            "name": nm,
-                            "kind": "symbol",
-                            "file": pth,
-                            "line": text[: m.start()].count("\n") + 1,
-                            "evidence": "regex",
-                            "confidence": "low",
-                        }
-                    )
+            sym, imps, js_calls = _js_symbols_and_imports(text, pth)
+            symbols.extend(sym)
+            imports.extend(imps)
+            calls.extend(js_calls)
 
     graph = _build_graph(paths, imports, routes, models, entrypoints, calls=calls, symbols=symbols)
     top_dirs = Counter(PurePosixPath(p).parts[0] for p in paths if len(PurePosixPath(p).parts) > 1)
