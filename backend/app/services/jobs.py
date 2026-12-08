@@ -27,6 +27,7 @@ class Job:
     result: dict[str, Any] | None = None
     cancel_requested: bool = False
     attempts: int = 0
+    payload: dict[str, Any] = field(default_factory=dict)
 
 
 _jobs: dict[UUID, Job] = {}
@@ -37,8 +38,8 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-async def create_job(*, tenant_id: UUID, kind: str, run_id: UUID | None = None) -> Job:
-    job = Job(id=uuid4(), tenant_id=tenant_id, kind=kind, run_id=run_id)
+async def create_job(*, tenant_id: UUID, kind: str, run_id: UUID | None = None, payload: dict[str, Any] | None = None) -> Job:
+    job = Job(id=uuid4(), tenant_id=tenant_id, kind=kind, run_id=run_id, payload=payload or {})
     async with _lock:
         _jobs[job.id] = job
     return job
@@ -111,6 +112,7 @@ def to_dict(j: Job) -> dict[str, Any]:
         'result': j.result,
         'cancel_requested': j.cancel_requested,
         'attempts': j.attempts,
+        'payload': j.payload,
         'durable': False,
         'note': 'In-process job (not durable across restarts). Use external queue for durable production job processing.',
     }

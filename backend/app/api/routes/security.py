@@ -123,13 +123,18 @@ async def create_scan_job(
     # Async scan job (best-effort, in-process). Not durable across restarts.
     _require_db(session)
     from app.db.session import get_session_factory
-    job = await jobs_service.create_job(tenant_id=principal.tenant_id, kind='security_scan', run_id=run_id)
+    job = await jobs_service.create_job(tenant_id=principal.tenant_id, kind='security_scan', run_id=run_id, payload={'scope': payload.normalized_scope})
 
     async def _run():
         factory = get_session_factory()
         async with factory() as db:
             scan_record, findings, blocked, scanners = await scan_run(db, tenant_id=principal.tenant_id, run_id=run_id, scope=payload.normalized_scope)
             counts = finding_counts(findings)
+            # if cancelled while running, do not commit scan results
+            cur = await jobs_service.get_job(job.id, tenant_id=principal.tenant_id)
+            if cur and cur.cancel_requested:
+                await db.rollback()
+                return {'cancelled': True, 'run_id': str(run_id), 'note': 'Scan finished but cancellation was requested before commit; results were not committed.'}
             await db.commit()
             return {
                 'scan_id': str(scan_record.id),
@@ -177,18 +182,25 @@ async def retry_scan_job(job_id: UUID, background: BackgroundTasks, session: DbS
     if old.status not in ('failed', 'cancelled', 'completed'):
         raise ApiError('CONFLICT', f'Job is {old.status}; cannot retry now.', 409)
     from app.db.session import get_session_factory
-    new_job = await jobs_service.create_job(tenant_id=principal.tenant_id, kind=old.kind, run_id=old.run_id)
+    new_job = await jobs_service.create_job(tenant_id=principal.tenant_id, kind=old.kind, run_id=old.run_id, payload=old.payload or {})
 
+    scope = (old.payload or {}).get('scope', 'full')
+    if scope in ('run', 'workspace'):
+        scope = 'full'
     async def _run():
         factory = get_session_factory()
         async with factory() as db:
             run_id = old.run_id
             if run_id is None:
                 raise RuntimeError('Original job has no run_id')
-            scan_record, findings, blocked, scanners = await scan_run(db, tenant_id=principal.tenant_id, run_id=run_id, scope='workspace')
+            scan_record, findings, blocked, scanners = await scan_run(db, tenant_id=principal.tenant_id, run_id=run_id, scope=scope)
             counts = finding_counts(findings)
+            cur = await jobs_service.get_job(new_job.id, tenant_id=principal.tenant_id)
+            if cur and cur.cancel_requested:
+                await db.rollback()
+                return {'cancelled': True, 'run_id': str(run_id), 'note': 'Scan finished but cancellation was requested before commit; results were not committed.'}
             await db.commit()
-            return {'scan_id': str(scan_record.id), 'run_id': str(run_id), 'status': scan_record.status, 'findings': len(findings), 'counts': counts, 'blocked': blocked, 'scanners': scanners}
+            return {'scan_id': str(scan_record.id), 'run_id': str(run_id), 'scope': scan_record.scope, 'status': scan_record.status, 'findings': len(findings), 'counts': counts, 'blocked': blocked, 'scanners': scanners, 'simulated': not any(s.get('real') and s.get('status') == 'ran' for s in scanners)}
 
     async def _runner():
         await jobs_service.run_job(new_job.id, _run)
