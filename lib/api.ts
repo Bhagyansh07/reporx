@@ -388,6 +388,9 @@ export const api = {
   getTraces(token: string, runId: string): Promise<any> {
     return request(`/runs/${runId}/traces`, { token }).then(asJson<any>);
   },
+  getTraceSummary(token: string, runId: string): Promise<any> {
+    return request(`/runs/${runId}/traces/summary`, { token }).then(asJson<any>);
+  },
   getScanHistory(token: string, runId: string): Promise<any[]> {
     return request(`/runs/${runId}/security/scans`, { token }).then(asJson<any[]>);
   },

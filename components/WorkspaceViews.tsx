@@ -143,18 +143,38 @@ export function HistoryView() {
 export function RuntimeView() {
   const { token, w } = useTokenProject();
   const [traces, setTraces] = useState<any[]>([]);
+  const [summary, setSummary] = useState<any>(null);
   const [err, setErr] = useState<string|null>(null);
   const runId = w.activeRun?.id;
-  useEffect(() => { if (token && runId) api.getTraces(token, runId).then(d=>setTraces(d.traces||[])).catch(e=>setErr(String(e))); }, [token, runId]);
+  useEffect(() => {
+    if (token && runId) {
+      api.getTraces(token, runId).then(d=>setTraces(d.traces||[])).catch(e=>setErr(String(e)));
+      api.getTraceSummary(token, runId).then(setSummary).catch(()=>{});
+    }
+  }, [token, runId]);
   return <div className="view">
     <ViewHead code="05" title="Runtime & Observability" description="Shows real ingested OpenTelemetry-compatible traces only. No simulated runtime graphs." />
     {!runId && <Panel title="No active run"><p className="muted">Select a run to view traces.</p></Panel>}
     {err && <Panel title="Trace load error"><pre className="code-block">{err}</pre></Panel>}
-    <Panel title="Ingested traces">
-      {traces.length===0 ? <p className="muted">No traces ingested yet. POST real OTEL-like spans to <span className="mono">/api/runs/{'{run_id}'}/traces</span>.</p> :
-        <ul className="list">{traces.map((t:any)=><li key={t.trace_id} style={{marginBottom:8}}><span className="mono">{String(t.trace_id).slice(0,16)}</span> ? {t.span_count} spans ? {t.total_duration_ms}ms ? errors {t.error_count}</li>)}</ul>}
-      <p className="muted small" style={{marginTop:8}}>Traces shown: {traces.length} (real ingested only).</p>
-    </Panel>
+    <div className="grid2">
+      <Panel title="Ingested spans">
+        {traces.length===0 ? <p className="muted">No traces ingested yet. POST real OTEL-like spans to <span className="mono">/api/runs/{'{run_id}'}/traces</span>.</p> :
+          <ul className="list">{traces.slice(0,60).map((t:any,i:number)=><li key={t.id||i} style={{marginBottom:8}}><span className="mono">{String(t.trace_id).slice(0,12)}</span> ? <span className="mono">{t.service}</span> ? {t.operation} ? {t.duration_ms}ms ? <Badge tone={String(t.status).toLowerCase()==='ok'?'good':'warn'}>{t.status}</Badge></li>)}</ul>}
+        <p className="muted small" style={{marginTop:8}}>Spans shown: {Math.min(traces.length,60)} / {traces.length} (real ingested only).</p>
+      </Panel>
+      <Panel title="Runtime summary / correlation">
+        {summary ? <div className="muted small">
+          <div>Traces: {summary.trace_count} ? Spans: {summary.total_spans} ? Errors: {summary.error_count}</div>
+          <div>Latency: avg {summary.latency_ms?.avg ?? 0}ms / max {summary.latency_ms?.max ?? 0}ms</div>
+          <div style={{marginTop:8}}><strong>Services</strong></div>
+          <ul className="list">{(summary.services||[]).map((s:any)=><li key={s.name}><span className="mono">{s.name}</span> ? {s.span_count} spans</li>)}</ul>
+          <div style={{marginTop:8}}><strong>Top operations</strong></div>
+          <ul className="list">{(summary.top_operations||[]).slice(0,8).map((s:any)=><li key={s.name}><span className="mono">{s.name}</span> ? {s.count}</li>)}</ul>
+          {(summary.correlations?.files_seen_in_trace_attributes||[]).length>0 && <><div style={{marginTop:8}}><strong>Trace?file correlations (from span attrs)</strong></div><ul className="list">{summary.correlations.files_seen_in_trace_attributes.map((x:any)=><li key={x.file}><span className="mono">{x.file}</span> ({x.count})</li>)}</ul></>}
+          {(summary.limitations||[]).length>0 && <p className="muted small" style={{marginTop:8}}>{summary.limitations.join(' ')}</p>}
+        </div> : <p className="muted">No summary yet.</p>}
+      </Panel>
+    </div>
   </div>;
 }
 
