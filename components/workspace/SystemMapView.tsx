@@ -14,7 +14,7 @@ import {
   type Edge,
   type Node,
 } from '@xyflow/react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -53,6 +53,10 @@ import { SystemNode } from './SystemNode';
 const NODE_TYPES = { systemNode: SystemNode };
 const EDGE_TYPES = { systemEdge: SystemEdge };
 const ALL_LAYERS: NodeLayerCategory[] = ['frontend', 'api', 'backend', 'data', 'external'];
+const NO_GROUPING = new Set<NodeLayerCategory>();
+const MAX_NEIGHBORS = 16;
+const MAP_PADDING = { x: '7%', top: '76px', bottom: '52px' } as const;
+const MOBILE_MAP_PADDING = { x: '8%', top: '96px', bottom: '34px' } as const;
 
 function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }) {
   const {
@@ -63,17 +67,51 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
     openCodeFile,
     readFileContent,
     activeProject,
+    imports,
   } = useWorkspace();
 
   const { fitView } = useReactFlow();
+  const reducedMotion = useReducedMotion();
+  const movementDuration = reducedMotion ? 0 : 220;
+  const searchRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const [direction, setDirection] = useState<'LR' | 'TB'>('LR');
   const [activeLayers, setActiveLayers] = useState<Set<NodeLayerCategory>>(
     () => new Set(ALL_LAYERS),
   );
-  const [collapsedLayers, setCollapsedLayers] = useState<Set<NodeLayerCategory>>(new Set());
+  const importKey = intelligence?.import_id ?? intelligence?.project_id ?? '';
+  const groupedDefaults = useMemo(() => {
+    const counts = new Map<NodeLayerCategory, number>();
+    for (const node of intelligence?.graph.nodes ?? []) {
+      const layer = classifyNodeLayer(node);
+      counts.set(layer, (counts.get(layer) ?? 0) + 1);
+    }
+    const threshold = (intelligence?.graph.nodes.length ?? 0) > 100 ? 4 : 12;
+    return new Set(ALL_LAYERS.filter((layer) => (counts.get(layer) ?? 0) > threshold));
+  }, [intelligence?.graph.nodes]);
+  const [groupOverride, setGroupOverride] = useState<{ key: string; layers: Set<NodeLayerCategory> }>();
+  const collapsedLayers = groupOverride?.key === importKey ? groupOverride.layers : groupedDefaults;
+  const [scopeNodeId, setScopeNodeId] = useState<string | null>(
+    selectedNodeId?.startsWith('cluster:') ? null : selectedNodeId,
+  );
+  const scope = useMemo(() => {
+    if (!scopeNodeId || !intelligence?.graph.nodes.some((node) => node.id === scopeNodeId)) return null;
+    const related = new Set([scopeNodeId]);
+    const candidates = new Set<string>();
+    for (const link of intelligence.graph.edges) {
+      if (link.from === scopeNodeId) candidates.add(link.to);
+      if (link.to === scopeNodeId) candidates.add(link.from);
+    }
+    for (const neighbor of candidates) {
+      if (related.size > MAX_NEIGHBORS) break;
+      related.add(neighbor);
+    }
+    return { nodes: related, total: candidates.size };
+  }, [intelligence?.graph, scopeNodeId]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [layerMenuOpen, setLayerMenuOpen] = useState(false);
   const [showMinimap, setShowMinimap] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -86,29 +124,23 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
     error: string | null;
   }>({ loading: false, content: null, error: null });
 
-  const [selectedEdge, setSelectedEdge] = useState<IntelligenceGraphEdge | null>(null);
-  const selectedEdgeId = selectedEdge
-    ? `edge:${selectedEdge.from}->${selectedEdge.to}:${selectedEdge.kind}`
-    : null;
-
-  // Group large layers initially when repository has >36 nodes
-  useEffect(() => {
-    const count = intelligence?.graph?.nodes?.length ?? 0;
-    if (count > 36) {
-      setCollapsedLayers(new Set(['backend', 'external']));
-    } else {
-      setCollapsedLayers(new Set());
-    }
-  }, [intelligence?.project_id, intelligence?.import_id, intelligence?.graph?.nodes?.length]);
+  const [edgeSelection, setEdgeSelection] = useState<{ id: string; raw: IntelligenceGraphEdge } | null>(null);
+  const selectedEdge = edgeSelection?.raw ?? null;
+  const selectedEdgeId = edgeSelection?.id ?? null;
+  const inspectorOpen = Boolean(selectedNodeId || selectedEdgeId);
+  const refit = useCallback(() => {
+    const mobile = window.matchMedia('(max-width: 767px)').matches;
+    void fitView({ padding: mobile ? MOBILE_MAP_PADDING : MAP_PADDING, duration: movementDuration });
+  }, [fitView, movementDuration]);
 
   const toggleClusterLayer = useCallback((layer: NodeLayerCategory) => {
-    setCollapsedLayers((prev) => {
-      const next = new Set(prev);
+    setGroupOverride((override) => {
+      const next = new Set(override?.key === importKey ? override.layers : groupedDefaults);
       if (next.has(layer)) next.delete(layer);
       else next.add(layer);
-      return next;
+      return { key: importKey, layers: next };
     });
-  }, []);
+  }, [groupedDefaults, importKey]);
 
   const toggleLayerFilter = (layer: NodeLayerCategory) => {
     setActiveLayers((prev) => {
@@ -125,7 +157,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
   const selectNode = useCallback(
     (nodeId: string | null, pushHistory = true) => {
       setSelectedNodeId(nodeId);
-      setSelectedEdge(null);
+      setEdgeSelection(null);
       if (nodeId && pushHistory) {
         setHistory((prev) => {
           const sliced = prev.slice(0, historyIdx + 1);
@@ -153,7 +185,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
     selectNode(nextId, false);
   };
 
-  const { nodes, edges, rawById } = useMemo(() => {
+  const { nodes: layoutNodes, edges: layoutEdges, rawById } = useMemo(() => {
     if (!intelligence) {
       return {
         nodes: [] as Node<SystemNodePayload>[],
@@ -166,10 +198,8 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
       findings,
       direction,
       activeLayers,
-      collapsedLayers,
-      searchQuery,
-      selectedNodeId,
-      selectedEdgeId,
+      collapsedLayers: scope ? NO_GROUPING : collapsedLayers,
+      scope: scope?.nodes ?? null,
       onToggleCluster: toggleClusterLayer,
     });
   }, [
@@ -178,19 +208,65 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
     direction,
     findings,
     intelligence,
-    searchQuery,
-    selectedEdgeId,
-    selectedNodeId,
+    scope,
     toggleClusterLayer,
   ]);
 
+  const search = searchQuery.trim().toLowerCase();
+  const matches = useMemo(() => {
+    if (!search) return [];
+    return (intelligence?.graph?.nodes ?? []).filter((node) =>
+      [node.label, node.file, node.path, node.kind].some((part) => part?.toLowerCase().includes(search)),
+    );
+  }, [intelligence?.graph?.nodes, search]);
+
+  const { nodes, edges } = useMemo(() => {
+    const canFocusNode = selectedNodeId && layoutNodes.some((node) => node.id === selectedNodeId);
+    if (!canFocusNode && !selectedEdgeId) return { nodes: layoutNodes, edges: layoutEdges };
+    const pulseEdgeId = selectedEdgeId
+      ?? layoutEdges.find((edge) => edge.source === selectedNodeId)?.id
+      ?? layoutEdges.find((edge) => edge.target === selectedNodeId)?.id;
+    const connected = new Set<string>();
+    if (selectedNodeId) connected.add(selectedNodeId);
+    const edges = layoutEdges.map((edge) => {
+      if (!edge.data) return edge;
+      const related = edge.id === selectedEdgeId || edge.source === selectedNodeId || edge.target === selectedNodeId;
+      if (related) {
+        connected.add(edge.source);
+        connected.add(edge.target);
+      }
+      return {
+        ...edge,
+        markerEnd: related && typeof edge.markerEnd === 'object'
+          ? { ...edge.markerEnd, color: 'var(--workspace-route)' }
+          : edge.markerEnd,
+        data: {
+          ...edge.data,
+          highlighted: related,
+          dimmed: !related,
+          pulse: !reducedMotion && edge.id === pulseEdgeId,
+        },
+      };
+    });
+    const nodes = layoutNodes.map((node) => ({
+      ...node,
+      data: { ...node.data, dimmed: !connected.has(node.id), highlighted: node.id === selectedNodeId },
+    }));
+    return { nodes, edges };
+  }, [layoutEdges, layoutNodes, reducedMotion, selectedEdgeId, selectedNodeId]);
+
+  function jumpToNode(node: IntelligenceGraphNode) {
+    setScopeNodeId(node.id);
+    setSearchOpen(false);
+    selectNode(node.id);
+    searchRef.current?.blur();
+  }
+
   useEffect(() => {
-    if (nodes.length === 0) return;
-    const id = window.setTimeout(() => {
-      void fitView({ padding: 0.18, duration: 240 });
-    }, 60);
+    if (layoutNodes.length === 0) return;
+    const id = window.setTimeout(refit, 70);
     return () => window.clearTimeout(id);
-  }, [direction, collapsedLayers, activeLayers, fitView, nodes.length]);
+  }, [direction, collapsedLayers, activeLayers, layoutNodes.length, scope, inspectorOpen, refit]);
 
   const selectedRaw = selectedNodeId ? rawById.get(selectedNodeId) ?? null : null;
   const selectedFile = selectedRaw?.file || selectedRaw?.path || null;
@@ -255,7 +331,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && (selectedNodeId || selectedEdge)) {
         selectNode(null, false);
-        setSelectedEdge(null);
+        setEdgeSelection(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -280,16 +356,55 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
     );
   }
 
+  function inspectEdge(edge: Edge<SystemEdgePayload>) {
+    setSelectedNodeId(null);
+    const raw = (intelligence?.graph.edges ?? []).find(
+      (item) => `edge:${item.from}->${item.to}:${item.kind}` === edge.id,
+    );
+    setEdgeSelection({
+      id: edge.id,
+      raw: raw ?? {
+        from: edge.source,
+        to: edge.target,
+        kind: edge.data?.kind ?? 'depends-on',
+        evidence: edge.data?.evidence,
+        confidence: edge.data?.confidence,
+        inferred: Boolean(edge.data?.inferred),
+      },
+    });
+  }
+
+  const currentImport = imports.find((item) => item.id === intelligence.import_id);
   const selectedLayer = selectedRaw ? classifyNodeLayer(selectedRaw) : 'backend';
   const selectedLayerMeta = LAYER_META[selectedLayer];
 
   return (
     <div
       ref={containerRef}
-      className="relative flex h-[calc(100vh-56px)] w-full overflow-hidden bg-[var(--bg-page)]"
+      className="atlas-map relative flex w-full overflow-hidden"
     >
-      <div className="reporx-flow relative flex-1 min-w-0">
+      <div
+        className="reporx-flow relative flex-1 min-w-0"
+        onKeyDownCapture={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          if (!(event.target instanceof Element)) return;
+          const id = event.target.getAttribute('data-id');
+          if (!id) return;
+          if (event.target.matches('.react-flow__node')) {
+            event.preventDefault();
+            event.stopPropagation();
+            selectNode(id);
+          } else if (event.target.matches('.react-flow__edge')) {
+            const edge = edges.find((item) => item.id === id);
+            if (!edge) return;
+            event.preventDefault();
+            event.stopPropagation();
+            inspectEdge(edge);
+          }
+        }}
+      >
         <ReactFlow
+          aria-label="System architecture graph"
           nodes={nodes}
           edges={edges}
           nodeTypes={NODE_TYPES}
@@ -297,27 +412,16 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
           onNodesChange={() => {}}
           onEdgesChange={() => {}}
           onNodeClick={(_, node) => selectNode(node.id)}
-          onEdgeClick={(_, edge) => {
-            setSelectedNodeId(null);
-            const rawEdge = (intelligence.graph?.edges ?? []).find(
-              (re) => `edge:${re.from}->${re.to}:${re.kind}` === edge.id,
-            );
-            setSelectedEdge(
-              rawEdge ?? {
-                from: edge.source,
-                to: edge.target,
-                kind: String(edge.data?.kind ?? 'depends-on'),
-                evidence: edge.data?.evidence ? String(edge.data.evidence) : undefined,
-                confidence: edge.data?.confidence ? String(edge.data.confidence) : undefined,
-                inferred: Boolean(edge.data?.inferred),
-              },
-            );
-          }}
+          onEdgeClick={(_, edge) => inspectEdge(edge)}
           onPaneClick={() => {
             selectNode(null, false);
-            setSelectedEdge(null);
+            setEdgeSelection(null);
           }}
           fitView
+          fitViewOptions={{ padding: MAP_PADDING, maxZoom: 1.2 }}
+          onlyRenderVisibleElements={nodes.length > 90}
+          nodesDraggable={false}
+          nodesConnectable={false}
           minZoom={0.2}
           maxZoom={2}
           proOptions={{ hideAttribution: true }}
@@ -326,7 +430,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
             variant={BackgroundVariant.Dots}
             gap={20}
             size={1}
-            color="var(--grid-dot)"
+            color="var(--workspace-rule)"
           />
           <Controls showInteractive={false} />
           {showMinimap && (
@@ -341,28 +445,55 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
           )}
 
           {/* Floating Canvas Toolbar */}
-          <FlowPanel position="top-left" className="!m-3 flex max-w-[calc(100vw-24px)] flex-wrap items-center gap-2">
-            <div className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-overlay)] px-3 py-1.5 shadow-[var(--shadow-overlay)] backdrop-blur-md">
+          <FlowPanel position="top-left" className="!m-3 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-2">
+            <div className="atlas-map-toolbar">
               <div className="flex items-center gap-2 pr-1">
                 <Network className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  {activeProject?.name ?? 'System Map'}
-                </span>
+                <h1 title={activeProject?.name}>System Map</h1>
               </div>
 
               <span className="h-4 w-[1px] bg-[var(--border)]" />
 
-              <div className="relative">
+              <div className="atlas-map-search" onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setSearchOpen(false);
+              }}>
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--text-muted)]" />
                 <input
+                  ref={searchRef}
+                  aria-label="Search graph nodes"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onFocus={() => setSearchOpen(true)}
+                  onChange={(event) => { setSearchQuery(event.target.value); setSearchOpen(true); }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && matches[0]) jumpToNode(matches[0]);
+                    if (event.key === 'Escape') {
+                      event.stopPropagation();
+                      setSearchOpen(false);
+                    }
+                  }}
                   placeholder="Search nodes..."
                   className="h-7 w-36 rounded-[5px] border border-[var(--border)] bg-[var(--bg-page)] pl-7 pr-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-border)] focus:outline-none sm:w-44"
                 />
+                {search && searchOpen && (
+                  <div className="atlas-map-results">
+                    <p role="status">{matches.length ? `${matches.length} matching nodes` : 'No matching nodes'}</p>
+                    <ul aria-label="Matching graph nodes">
+                      {matches.slice(0, 8).map((node) => (
+                        <li key={node.id}>
+                          <button type="button" onClick={() => { searchRef.current?.focus(); jumpToNode(node); }}>
+                            {node.label}<small>{node.file ?? node.kind}</small>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
 
-              <div className="hidden items-center gap-1 md:flex">
+              <button type="button" className="btn btn-sm" aria-expanded={layerMenuOpen} disabled={Boolean(scope)} onClick={() => setLayerMenuOpen(!layerMenuOpen)}>
+                <Layers size={13} /> Layers
+              </button>
+              {layerMenuOpen && !scope && <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Graph layers">
                 {ALL_LAYERS.map((layer) => {
                   const meta = LAYER_META[layer];
                   const active = activeLayers.has(layer);
@@ -371,6 +502,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                       key={layer}
                       type="button"
                       onClick={() => toggleLayerFilter(layer)}
+                      aria-pressed={active}
                       className={`inline-flex items-center gap-1.5 rounded-[5px] border px-2 py-1 text-[11px] font-medium transition ${
                         active
                           ? 'border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)]'
@@ -385,17 +517,19 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                     </button>
                   );
                 })}
-              </div>
-
-              <span className="hidden h-4 w-[1px] bg-[var(--border)] md:block" />
+              </div>}
 
               <button
                 type="button"
                 onClick={() => {
-                  if (collapsedLayers.size > 0) {
-                    setCollapsedLayers(new Set());
+                  if (scope) {
+                    setScopeNodeId(null);
+                    selectNode(null, false);
                   } else {
-                    setCollapsedLayers(new Set(['backend', 'external']));
+                    setGroupOverride({
+                      key: importKey,
+                      layers: collapsedLayers.size > 0 ? NO_GROUPING : new Set(ALL_LAYERS),
+                    });
                   }
                 }}
                 className={`inline-flex h-7 items-center gap-1.5 rounded-[5px] border px-2.5 text-[11px] font-medium transition ${
@@ -405,7 +539,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                 }`}
               >
                 <Layers className="h-3.5 w-3.5" />
-                <span>{collapsedLayers.size > 0 ? 'Expand all' : 'Group layers'}</span>
+                <span>{scope ? 'Overview' : collapsedLayers.size > 0 ? 'Expand all' : 'Group layers'}</span>
               </button>
 
               <button
@@ -419,7 +553,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
 
               <button
                 type="button"
-                onClick={() => void fitView({ padding: 0.18, duration: 240 })}
+                onClick={refit}
                 className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--surface-elevated)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
                 <Compass className="h-3.5 w-3.5" />
@@ -431,7 +565,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                   type="button"
                   onClick={goBackHistory}
                   disabled={historyIdx <= 0}
-                  title="Previous node"
+                  aria-label="Previous node"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] disabled:opacity-35"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
@@ -440,7 +574,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                   type="button"
                   onClick={goForwardHistory}
                   disabled={historyIdx >= history.length - 1}
-                  title="Next node"
+                  aria-label="Next node"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] disabled:opacity-35"
                 >
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -450,6 +584,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
               <button
                 type="button"
                 onClick={() => setShowMinimap((prev) => !prev)}
+                aria-pressed={showMinimap}
                 className={`hidden h-7 items-center rounded-[5px] border px-2 text-[11px] sm:inline-flex ${
                   showMinimap
                     ? 'border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)]'
@@ -461,7 +596,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
               <button
                 type="button"
                 onClick={() => void toggleFullscreen()}
-                title="Toggle fullscreen"
+                aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
                 {isFullscreen ? (
@@ -474,15 +609,17 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
           </FlowPanel>
 
           {/* Legend */}
-          <FlowPanel position="bottom-left" className="!m-3 hidden sm:block">
+          <FlowPanel position="bottom-left" className="atlas-map-counts !mb-11 !ml-3">
             <div className="flex items-center gap-3 rounded-[6px] border border-[var(--border)] bg-[var(--surface-overlay)] px-3 py-1.5 text-[11px] text-[var(--text-secondary)] backdrop-blur-md">
               <span className="font-mono text-[var(--text-primary)]">
-                {nodes.length} nodes · {edges.length} edges
+                {scope
+                  ? `${nodes.length - 1} of ${scope.total} neighbors`
+                  : `${nodes.length} shown / ${intelligence.graph.nodes.length} nodes`}
               </span>
               <span className="h-3 w-[1px] bg-[var(--border)]" />
               <span className="flex items-center gap-1.5">
                 <span className="inline-block h-[2px] w-4 bg-[var(--text-secondary)]" />
-                <span>Static AST</span>
+                <span>Observed</span>
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="inline-block h-[2px] w-4 border-t-2 border-dashed border-[var(--warn)]" />
@@ -490,6 +627,9 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
               </span>
             </div>
           </FlowPanel>
+          {currentImport?.status === 'quarantined' && (
+            <FlowPanel position="bottom-right" className="atlas-map-quarantine">Quarantined import</FlowPanel>
+          )}
         </ReactFlow>
       </div>
 
@@ -497,16 +637,18 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
       <AnimatePresence>
         {(selectedRaw || selectedEdge) && (
           <motion.aside
-            initial={{ x: 28, opacity: 0 }}
+            initial={reducedMotion ? false : { x: 20, opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}
-            exit={{ x: 28, opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            className="absolute inset-y-0 right-0 z-30 flex w-full max-w-[390px] flex-col border-l border-[var(--border-strong)] bg-[var(--surface-main)] shadow-[var(--shadow-overlay)] lg:static"
+            exit={reducedMotion ? { opacity: 1 } : { x: 20, opacity: 0 }}
+            transition={{ duration: reducedMotion ? 0 : 0.16 }}
+            aria-label="Graph evidence inspector"
+            className="atlas-map-inspector absolute inset-y-0 right-0 z-30 flex w-full max-w-[390px] flex-col border-l border-[var(--border-strong)] bg-[var(--surface-main)] shadow-[var(--shadow-overlay)] lg:static"
           >
-            <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+            <header className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
               {selectedRaw ? (
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <p className="atlas-map-inspector-title mb-2">Node evidence</p>
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-secondary)]">
                       <span
                         className="h-2 w-2 rounded-full"
@@ -522,6 +664,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                 </div>
               ) : selectedEdge ? (
                 <div className="min-w-0">
+                  <p className="atlas-map-inspector-title mb-2">Relationship evidence</p>
                   <Badge tone={selectedEdge.inferred ? 'warn' : 'good'}>
                     {selectedEdge.inferred ? 'Inferred edge' : 'Static edge'}
                   </Badge>
@@ -535,14 +678,14 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                 type="button"
                 onClick={() => {
                   selectNode(null, false);
-                  setSelectedEdge(null);
+                  setEdgeSelection(null);
                 }}
                 aria-label="Close inspector"
                 className="rounded-[5px] p-1 text-[var(--text-muted)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-4 w-4" />
               </button>
-            </div>
+            </header>
 
             <div className="flex-1 space-y-5 overflow-y-auto p-5">
               {selectedEdge && !selectedRaw && (
@@ -573,12 +716,12 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                     </div>
                     <div>
                       <span>Confidence</span>
-                      <strong className="mono">{selectedEdge.confidence ?? 'medium'}</strong>
+                      <strong className="mono">{selectedEdge.confidence ?? 'Unreported'}</strong>
                     </div>
                     <div>
                       <span>Resolution</span>
                       <strong className="mono">
-                        {selectedEdge.inferred ? 'Heuristic' : 'Statically resolved'}
+                        {selectedEdge.evidence === 'grouped relationship' ? 'Grouped' : selectedEdge.inferred ? 'Heuristic' : 'Statically resolved'}
                       </strong>
                     </div>
                     {selectedEdge.line && (
@@ -621,6 +764,11 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                       <Bot className="h-3.5 w-3.5" />
                       <span>Explain with AI</span>
                     </Button>
+                    {selectedRaw.kind !== 'layer-group' && scopeNodeId !== selectedRaw.id && (
+                      <Button size="sm" variant="subtle" onClick={() => setScopeNodeId(selectedRaw.id)}>
+                        Show neighbors
+                      </Button>
+                    )}
                     {selectedRaw.kind === 'layer-group' && (
                       <Button
                         size="sm"
@@ -637,7 +785,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[var(--text-muted)]">File</span>
                         <div className="flex min-w-0 items-center gap-2">
-                          <span className="mono truncate text-[var(--text-primary)]">
+                          <span className="mono break-all text-[var(--text-primary)]">
                             {selectedFile}
                             {selectedRaw.line ? `:${selectedRaw.line}` : ''}
                           </span>
@@ -662,13 +810,13 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                               : 'info'
                         }
                       >
-                        {selectedRaw.confidence ?? 'medium'}
+                        {selectedRaw.confidence ?? 'Unreported'}
                       </Badge>
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[var(--text-muted)]">Verification</span>
                       <span className="mono text-[var(--text-primary)]">
-                        {selectedRaw.inferred ? 'Inferred' : 'Static'}
+                        {selectedRaw.kind === 'layer-group' ? 'Grouped' : selectedRaw.inferred ? 'Inferred' : 'Static'}
                       </span>
                     </div>
                   </div>

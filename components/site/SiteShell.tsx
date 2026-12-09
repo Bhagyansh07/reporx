@@ -1,36 +1,23 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowUpRight, Menu, X } from 'lucide-react';
 import { NAV, SITE } from '../../lib/site';
 import { BrandMark } from '../BrandMark';
 
 export function SiteShell({ children }: { children: ReactNode }) {
-  const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 8);
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
 
   return (
     <div
       data-surface="editorial"
       className="min-h-screen flex flex-col bg-[var(--bg-page)] text-[var(--text-primary)]"
     >
-      <header
-        className={`sticky top-0 z-40 h-16 transition-colors duration-150 ${
-          scrolled
-            ? 'border-b border-[var(--border)] bg-[var(--bg-page)]/95 backdrop-blur-sm'
-            : 'border-b border-transparent bg-[var(--bg-page)]'
-        }`}
-      >
-        <div className="mx-auto flex h-full w-full max-w-[1260px] items-center justify-between gap-6 px-5 sm:px-8">
+      <a className="atlas-skip btn btn-primary" href="#main-content">Skip to content</a>
+      <header className="atlas-site-header sticky top-0 z-40 h-[68px] bg-[var(--bg-page)]">
+        <div className="atlas-site-nav mx-auto flex h-full w-full items-center justify-between gap-6">
           <BrandMark size={28} tone="light" />
 
           <nav className="hidden items-center gap-7 lg:flex" aria-label="Primary">
@@ -68,7 +55,8 @@ export function SiteShell({ children }: { children: ReactNode }) {
             onClick={() => setMobileOpen((prev) => !prev)}
             aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileOpen}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--surface-main)] text-[var(--text-primary)] lg:hidden"
+            aria-controls={mobileOpen ? "atlas-mobile-site-nav" : undefined}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--surface-main)] text-[var(--text-primary)] lg:hidden"
           >
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
@@ -76,7 +64,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
 
         {mobileOpen && (
           <div className="border-b border-[var(--border)] bg-[var(--surface-main)] px-5 py-4 lg:hidden">
-            <nav className="flex flex-col gap-1.5" aria-label="Mobile navigation">
+            <nav id="atlas-mobile-site-nav" className="flex flex-col gap-1.5" aria-label="Mobile navigation">
               {NAV.map((item) => (
                 <Link
                   key={item.href}
@@ -117,15 +105,15 @@ export function SiteShell({ children }: { children: ReactNode }) {
         )}
       </header>
 
-      <main className="flex-1">{children}</main>
+      <main id="main-content" className="flex-1">{children}</main>
 
-      <footer className="border-t border-[var(--border)] bg-[var(--surface-main)]">
+      <footer className="atlas-site-footer border-t border-[var(--border)] bg-[var(--surface-main)]">
         <div className="mx-auto max-w-[1260px] px-5 py-14 sm:px-8">
           <div className="grid grid-cols-1 gap-10 md:grid-cols-[1.35fr_repeat(3,minmax(0,1fr))]">
             <div className="max-w-sm">
               <BrandMark size={26} tone="light" />
               <p className="mt-4 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-                Codebase intelligence and visual architecture mapping. Static extraction, evidence-backed findings, and grounded AI review built without inflated claims.
+                Map the architecture of a repository and follow the evidence back to source.
               </p>
             </div>
 
@@ -221,7 +209,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
 
           <div className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border)] pt-6 text-xs text-[var(--text-muted)]">
             <span>&copy; {new Date().getFullYear()} RepoRx. Open-source engineering intelligence.</span>
-            <span className="font-mono">Porcelain &amp; Graphite · Static AST + Evidence Ledger</span>
+            <span className="font-mono">The Code Atlas</span>
           </div>
         </div>
       </footer>

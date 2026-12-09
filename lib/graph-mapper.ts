@@ -25,6 +25,7 @@ export interface SystemEdgePayload extends Record<string, unknown> {
   evidence?: string;
   confidence?: string;
   inferred?: boolean;
+  pulse?: boolean;
   highlighted?: boolean;
   dimmed?: boolean;
 }
@@ -35,35 +36,41 @@ export const LAYER_META: Record<
 > = {
   frontend: {
     label: 'Frontend',
-    color: '#8DB79A', // muted sage
+    color: '#a2c9bd',
     order: 0,
   },
   api: {
     label: 'API',
-    color: '#D7A95F', // muted ochre
+    color: '#dec291',
     order: 1,
   },
   backend: {
     label: 'Backend',
-    color: '#C98575', // muted terracotta
+    color: '#e3a391',
     order: 2,
   },
   data: {
     label: 'Data',
-    color: '#A6A5BD', // muted lavender-grey
+    color: '#b6b4db',
     order: 3,
   },
   external: {
     label: 'External',
-    color: '#78ABA7', // muted teal
+    color: '#8bbcc8',
     order: 4,
   },
 };
 
 export function classifyNodeLayer(node: IntelligenceGraphNode): NodeLayerCategory {
-  if (node.layer) return node.layer;
   const kind = (node.kind || '').toLowerCase();
   const path = (node.file || node.path || '').toLowerCase();
+  // The index's app/ heuristic also matches Python server modules.
+  if ((!node.layer || node.layer === 'frontend') && path.endsWith('.py')) {
+    if (path.includes('/migrations/') || path.includes('/models/')) return 'data';
+    if (path.includes('/api/') || path.includes('/routes/')) return 'api';
+    if (path.includes('/db/') || path.includes('/services/')) return 'backend';
+  }
+  if (node.layer) return node.layer;
 
   if (
     kind === 'external-module' ||
@@ -96,7 +103,7 @@ export function classifyNodeLayer(node: IntelligenceGraphNode): NodeLayerCategor
     path.endsWith('.tsx') ||
     path.endsWith('.jsx') ||
     path.startsWith('web/') ||
-    path.startsWith('app/') ||
+    (path.startsWith('app/') && !path.endsWith('.py')) ||
     path.startsWith('components/') ||
     path.includes('/frontend/')
   ) {
@@ -111,20 +118,16 @@ export function buildFlowElements({
   direction,
   activeLayers,
   collapsedLayers,
-  searchQuery,
-  selectedNodeId,
-  selectedEdgeId,
   onToggleCluster,
+  scope,
 }: {
   intelligence: ProjectIntelligence;
   findings: Finding[];
   direction: 'LR' | 'TB';
   activeLayers: Set<NodeLayerCategory>;
   collapsedLayers: Set<NodeLayerCategory>;
-  searchQuery: string;
-  selectedNodeId: string | null;
-  selectedEdgeId: string | null;
   onToggleCluster: (layer: NodeLayerCategory) => void;
+  scope: ReadonlySet<string> | null;
 }): {
   nodes: Node<SystemNodePayload>[];
   edges: Edge<SystemEdgePayload>[];
@@ -144,10 +147,9 @@ export function buildFlowElements({
 
   const filteredRawNodes = rawNodes.filter((n) => {
     rawById.set(n.id, n);
-    return activeLayers.has(classifyNodeLayer(n));
+    return scope ? scope.has(n.id) : activeLayers.has(classifyNodeLayer(n));
   });
 
-  const q = searchQuery.trim().toLowerCase();
   const nodeIdMap = new Map<string, string>();
   const flowNodes: Node<SystemNodePayload>[] = [];
   const clusterGroups = new Map<NodeLayerCategory, IntelligenceGraphNode[]>();
@@ -174,11 +176,10 @@ export function buildFlowElements({
 
     const syntheticRaw: IntelligenceGraphNode = {
       id: clusterId,
-      label: `${meta.label} (${items.length})`,
+      label: meta.label,
       kind: 'layer-group',
       layer,
       evidence: 'grouped-layer',
-      confidence: 'high',
       description: `Grouped ${items.length} ${meta.label.toLowerCase()} modules. Expand to inspect individual files and symbols.`,
     };
     rawById.set(clusterId, syntheticRaw);
@@ -186,6 +187,7 @@ export function buildFlowElements({
     flowNodes.push({
       id: clusterId,
       type: 'systemNode',
+      ariaLabel: `${meta.label} group, ${items.length} modules`,
       position: { x: 0, y: 0 },
       data: {
         raw: syntheticRaw,
@@ -193,8 +195,6 @@ export function buildFlowElements({
         isCluster: true,
         clusterCount: items.length,
         findingsCount: clusterFindings,
-        dimmed: Boolean(q && !meta.label.toLowerCase().includes(q)),
-        highlighted: selectedNodeId === clusterId,
         direction,
         onToggleCluster,
       },
@@ -207,22 +207,15 @@ export function buildFlowElements({
 
     const fileKey = (n.file || n.path || '').replace(/\\/g, '/');
     const findingsCount = fileKey ? findingsByFile.get(fileKey) ?? 0 : 0;
-    const matchesSearch =
-      !q ||
-      n.label.toLowerCase().includes(q) ||
-      (n.file || '').toLowerCase().includes(q) ||
-      (n.kind || '').toLowerCase().includes(q);
-
     flowNodes.push({
       id: n.id,
       type: 'systemNode',
+      ariaLabel: `${n.label}, ${n.kind}`,
       position: { x: 0, y: 0 },
       data: {
         raw: n,
         layer,
         findingsCount,
-        dimmed: Boolean(q && !matchesSearch),
-        highlighted: selectedNodeId === n.id,
         direction,
       },
     });
@@ -236,50 +229,31 @@ export function buildFlowElements({
     const dst = nodeIdMap.get(edge.to);
     if (!src || !dst || src === dst) continue;
 
-    const key = `${src}->${dst}:${edge.kind}`;
+    const grouped = src !== edge.from || dst !== edge.to;
+    const key = `${src}->${dst}:${edge.kind}${grouped && edge.inferred ? ":inferred" : ""}`;
     if (seenEdgeKeys.has(key)) continue;
     seenEdgeKeys.add(key);
 
     const edgeId = `edge:${key}`;
-    const isRelated = Boolean(
-      (selectedNodeId && (src === selectedNodeId || dst === selectedNodeId)) ||
-        selectedEdgeId === edgeId,
-    );
-
     flowEdges.push({
       id: edgeId,
       source: src,
       target: dst,
       type: 'systemEdge',
-      animated: isRelated,
+      ariaLabel: `${rawById.get(src)?.label ?? src} to ${rawById.get(dst)?.label ?? dst}, ${edge.kind}${edge.inferred ? ", inferred" : ""}`,
       markerEnd: {
         type: MarkerType.ArrowClosed,
         width: 14,
         height: 14,
-        color: isRelated ? '#C6E96A' : 'rgba(230, 237, 218, 0.36)',
+        color: 'var(--workspace-track)',
       },
       data: {
         kind: edge.kind,
-        evidence: edge.evidence,
-        confidence: edge.confidence,
+        evidence: src === edge.from && dst === edge.to ? edge.evidence : "grouped relationship",
+        confidence: src === edge.from && dst === edge.to ? edge.confidence : undefined,
         inferred: Boolean(edge.inferred),
-        highlighted: isRelated,
-        dimmed: Boolean((selectedNodeId || selectedEdgeId) && !isRelated),
       },
     });
-  }
-
-  if (selectedNodeId) {
-    const connected = new Set<string>([selectedNodeId]);
-    for (const e of flowEdges) {
-      if (e.source === selectedNodeId) connected.add(e.target);
-      if (e.target === selectedNodeId) connected.add(e.source);
-    }
-    for (const node of flowNodes) {
-      if (!connected.has(node.id) && !q) {
-        node.data.dimmed = true;
-      }
-    }
   }
 
   const g = new dagre.graphlib.Graph();

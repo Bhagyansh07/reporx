@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useWorkspace } from '../lib/workspace';
 import { api } from '../lib/api';
+import type { ViewKey } from '../lib/types';
 import {
   Badge,
   Button,
@@ -15,10 +16,15 @@ import {
   severityTone,
 } from './ui';
 
-export default function SecurityView({ embedded = false }: { embedded?: boolean }) {
+export default function SecurityView({
+  embedded = false, onNavigate,
+}: { embedded?: boolean; onNavigate?: (view: ViewKey) => void }) {
   const {
     meta,
     policy,
+    imports,
+    intelligence,
+    openCodeFile,
     isolation,
     rls,
     findings,
@@ -52,15 +58,19 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
     return base;
   }, [findings]);
 
+  const indexedPaths = new Set(intelligence?.codebase_map?.files ?? []);
+  const currentImport = imports.find((entry) => entry.id === intelligence?.import_id) ?? imports[0];
+
   return (
     <div className={embedded ? 'view embedded' : 'view'}>
       {!embedded && (
         <ViewHead
-          code="Advanced"
-          title="Safety checks"
-          description="Extra safety checks for this app. These are optional for the demo."
+          code="Inspection"
+          title="Security & Quality"
+          description="Review repository intake findings, build scanners, and finding status."
           aside={
             <>
+              {onNavigate && <Button size="sm" variant="subtle" onClick={() => onNavigate("history")}>Scan history</Button>}
               <Button size="sm" variant="subtle" onClick={() => void loadPolicy()} loading={busy === 'policy'}>
                 Refresh
               </Button>
@@ -89,9 +99,23 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
         </div>
       )}
 
+      {!embedded && (
+        <Panel title="Repository intake" actions={currentImport && (
+          <Badge tone={currentImport.status === 'quarantined' ? 'warn' : 'neutral'}>{currentImport.status}</Badge>
+        )}>
+          {currentImport ? (
+            <dl className="atlas-security-summary">
+              <div><dt>Source</dt><dd>{currentImport.source ?? currentImport.kind}</dd></div>
+              <div><dt>Potential secret matches</dt><dd>{currentImport.secret_findings}</dd></div>
+              <div><dt>Taint pattern matches</dt><dd>{currentImport.taint_findings}</dd></div>
+              <div><dt>Build scanner results</dt><dd>{scan ? scan.status : 'No results loaded'}</dd></div>
+            </dl>
+          ) : <p className="panel-note">Import a repository to see its intake findings.</p>}
+        </Panel>
+      )}
       <div className="grid-two">
-        <Panel title="Basic protection" actions={<Badge tone="neutral">status</Badge>}>
-          <p className="panel-note">This shows which safety features are turned on in this app. Real scanner binaries (Semgrep/Gitleaks/Trivy/OSV) are not configured in this environment; scans use built-in local rules and are labeled simulated/not-run where applicable.</p>
+        <Panel title="Policy configuration" actions={<Badge tone="neutral">status</Badge>}>
+          <p className="panel-note">Configured policy applies to build checks. Scanner results report whether each scanner ran.</p>
           {!policy ? (
             <Empty title="No safety info yet">Click Refresh to load it.</Empty>
           ) : (
@@ -117,8 +141,8 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
           )}
         </Panel>
 
-        <Panel title="Run a safety check" actions={<Badge tone={activeRun ? 'accent' : 'muted'}>{activeRun ? 'build selected' : 'no build'}</Badge>}>
-          <p className="panel-note">These checks are mainly for developers. You can skip them in a normal demo.</p>
+        <Panel title="Build and isolation checks" actions={<Badge tone={activeRun ? 'accent' : 'muted'}>{activeRun ? 'build selected' : 'no build'}</Badge>}>
+          <p className="panel-note">Build scanners require a selected build. Isolation checks can run independently.</p>
           <div className="actions wrap" style={{ marginBottom: 12 }}>
             <Button
               size="sm"
@@ -198,7 +222,7 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
             <div className="subpanel" style={{ marginTop: 12 }}>
               <h3>Last scan</h3>
               <p>
-                <Badge tone={(scan.findings ?? 0) === 0 ? 'good' : 'warn'}>{scan.findings ?? 0} issues</Badge>{' '}
+                <Badge tone={(scan.findings ?? 0) === 0 ? "neutral" : "warn"}>{scan.findings ?? 0} issues</Badge>{' '}
                 finished in {formatMs(scan.duration_ms)}
                 <Badge tone={scan.simulated ? 'warn' : 'good'}>{scan.simulated ? 'local rules (demo-labeled)' : 'local scan evidence'}</Badge>
                 {scan.blocked && <Badge tone="bad">blocked</Badge>}
@@ -214,7 +238,7 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
                           <div className="check-detail">{String(s.reason || s.mode || s.status || '')}</div>
                         </div>
                       </div>
-                      <Badge tone={s.status === 'ran' ? 'good' : 'muted'}>{s.status === 'ran' ? 'ran (local)' : 'not run'}</Badge>
+                      <Badge tone={s.status === "ran" ? "good" : "muted"}>{s.status === "ran" ? "ran (local)" : String(s.status ?? "unreported").replaceAll("_", " ")}</Badge>
                     </div>
                   ))}
                 </div>
@@ -228,9 +252,9 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
         title="Issues found"
         actions={
           <div className="actions">
-            <Badge tone={counts.critical + counts.high > 0 ? 'bad' : 'muted'}>{counts.critical + counts.high} important</Badge>
+            {findings.length > 0 && <><Badge tone={counts.critical + counts.high > 0 ? 'bad' : 'muted'}>{counts.critical + counts.high} important</Badge>
             <Badge tone={counts.medium > 0 ? 'warn' : 'muted'}>{counts.medium} medium</Badge>
-            <Badge tone="muted">{counts.low + counts.info} low/info</Badge>
+            <Badge tone="muted">{counts.low + counts.info} low/info</Badge></>}
             {activeRun && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${activeRun.id}/security/findings/export?format=json`} target="_blank" rel="noreferrer">Export JSON</a>}
             {activeRun && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${activeRun.id}/security/findings/export?format=sarif`} target="_blank" rel="noreferrer">Export SARIF</a>}
             {activeRun && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${activeRun.id}/report?format=html`} target="_blank" rel="noreferrer">Report HTML</a>}
@@ -262,7 +286,18 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
                         <span className="cell-sub">{finding.message}</span>
                       </div>
                     </td>
-                    <td className="mono dim">{finding.file ?? finding.scanner ?? 'app'}</td>
+                    <td className="mono dim">
+                      {onNavigate && finding.file && indexedPaths.has(finding.file) ? (
+                        <button type="button" className="text-[var(--accent)] hover:underline" onClick={() => {
+                          openCodeFile(finding.file!, finding.line);
+                          onNavigate('code_explorer');
+                        }}>
+                          {finding.file}{finding.line ? `:${finding.line}` : ''}
+                        </button>
+                      ) : (
+                        <span>{finding.file ?? finding.scanner ?? 'app'}{finding.file && finding.line ? `:${finding.line}` : ''}</span>
+                      )}
+                    </td>
                     <td><Badge tone={finding.status==='resolved'?'good':finding.status==='false_positive'?'muted':'warn'}>{finding.status || 'open'}</Badge></td>
                     <td className="actions">
                       <Button size="sm" variant="subtle" onClick={() => void updateFindingStatus(finding.id, finding.status==='resolved'?'open':'resolved')}>{finding.status==='resolved'?'Reopen':'Resolve'}</Button>
@@ -276,7 +311,7 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
             </table>
           </div>
         )}
-        <p className="meta-line" style={{ marginTop: 12 }}>App version: {meta?.version ?? '0.0.0'}</p>
+        {meta?.version && <p className="meta-line" style={{ marginTop: 12 }}>App version {meta.version}</p>}
       </Panel>
 
 

@@ -42,6 +42,10 @@ Thumbs.db
 *.db
 pgdata/
 
+# Local Code Atlas captures and browser artifacts
+artifacts/code-atlas/
+artifacts/jecrc-major-project-report/
+
 # Local dev helpers
 backend/_tmp_run*.py
 

@@ -36,8 +36,8 @@ export function SystemEdge({
   const strokeColor = isHighlighted
     ? 'var(--accent)'
     : isInferred
-      ? 'rgba(215, 169, 95, 0.55)'
-      : 'rgba(230, 237, 218, 0.24)';
+      ? 'var(--workspace-inferred)'
+      : 'var(--workspace-track)';
 
   return (
     <>
@@ -45,16 +45,21 @@ export function SystemEdge({
         id={id}
         path={edgePath}
         markerEnd={markerEnd}
-        className={isHighlighted ? 'edge-animated-flow' : undefined}
         style={{
           stroke: strokeColor,
           strokeWidth: isHighlighted ? 2 : 1.25,
-          strokeDasharray: isInferred && !isHighlighted ? '5 5' : undefined,
+          strokeDasharray: isInferred ? '5 5' : undefined,
           opacity: data?.dimmed ? 0.2 : 1,
           transition: 'opacity 150ms ease, stroke 150ms ease',
         }}
       />
-      {(isHighlighted || selected) && data?.kind && (
+      {data?.pulse && (
+        <circle r="3" className="atlas-map-edge-pulse">
+          <animateMotion path={edgePath} dur="0.72s" fill="freeze" />
+          <animate attributeName="opacity" values="1;1;0" keyTimes="0;0.8;1" dur="0.72s" fill="freeze" />
+        </circle>
+      )}
+      {isHighlighted && data?.kind && (
         <EdgeLabelRenderer>
           <div
             style={{

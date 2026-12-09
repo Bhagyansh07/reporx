@@ -42,15 +42,17 @@ export function AnalysisProgressView({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                <h1 className="atlas-panel-title text-xl font-semibold text-[var(--text-primary)]" aria-live="polite">
                   {state.error
                     ? 'Analysis stopped'
-                    : state.completed
-                      ? hasGraph
+                    : state.quarantined
+                      ? 'Import quarantined'
+                      : state.completed
+                        ? hasGraph
                         ? 'Architecture map ready'
                         : 'Import indexed (no graph nodes)'
                       : 'Analyzing repository...'}
-                </h2>
+                </h1>
                 <Badge
                   tone={
                     state.error
@@ -75,7 +77,7 @@ export function AnalysisProgressView({
                         : 'running'}
                 </Badge>
               </div>
-              <p className="mt-0.5 font-mono text-xs text-[var(--text-muted)]">
+              <p className="mt-0.5 break-all font-mono text-xs text-[var(--text-muted)]">
                 {state.sourceLabel}
               </p>
             </div>
@@ -143,7 +145,7 @@ export function AnalysisProgressView({
             ))}
 
             {state.error && (
-              <div className="mt-3 rounded-[8px] border border-[rgba(215,127,116,0.35)] bg-[var(--bad-soft)] p-3.5 text-xs text-[var(--bad)]">
+              <div role="alert" className="mt-3 rounded-[8px] border border-[rgba(215,127,116,0.35)] bg-[var(--bad-soft)] p-3.5 text-xs text-[var(--bad)]">
                 <div className="font-semibold">Import failed</div>
                 <p className="mt-1">{state.error}</p>
                 <Button size="sm" variant="subtle" className="mt-3" onClick={onDismiss}>

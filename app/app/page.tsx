@@ -30,7 +30,7 @@ function Console() {
       {view === 'architecture' && <SystemMapView onNavigate={setView} />}
       {view === 'code_explorer' && <CodeExplorerView onNavigate={setView} />}
       {view === 'ai_review' && <AiInsightsView onNavigate={setView} />}
-      {view === 'security' && <SecurityView />}
+      {view === 'security' && <SecurityView onNavigate={setView} />}
       {view === 'merge_guard' && <MergeGuardView onNavigate={setView} />}
       {view === 'repair_pack' && <RepairPackView onNavigate={setView} />}
       {view === 'history' && <ReportsView onNavigate={setView} />}

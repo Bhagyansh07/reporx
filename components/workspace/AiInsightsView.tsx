@@ -76,10 +76,14 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
       ? `Explain what ${selectedNode.label} (${selectedNode.file || selectedNode.kind}) does, its incoming/outgoing dependencies, risks, and recommended improvements.`
       : 'Explain the end-to-end architecture of this project, key API routes, services, and data relationships.',
   );
-  const [providerMode, setProviderMode] = useState<'auto' | 'local' | 'cloud'>('auto');
+  const providerConfigured = Boolean(meta?.llm?.live && meta.llm.mode !== 'template');
+  const [providerMode, setProviderMode] = useState<'auto' | 'local' | 'cloud' | 'template'>(
+    meta?.llm?.mode === 'template' ? 'template' : 'auto',
+  );
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [result, setResult] = useState<AIReviewResponse | null>(null);
+  const [result, setResult] = useState<{ response: AIReviewResponse; question: string } | null>(null);
+  const analysis = result?.response;
 
   const runAnalysis = async (customPrompt?: string) => {
     const q = (customPrompt ?? question).trim();
@@ -89,7 +93,7 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
     if (customPrompt) setQuestion(customPrompt);
     try {
       const res = await askAiInsights(q, providerMode);
-      setResult(res);
+      setResult({ response: res, question: q });
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : 'Failed to run AI insights.');
     } finally {
@@ -125,8 +129,8 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
               AI Insights
             </p>
           </div>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
-            Engineering Intelligence Workspace
+          <h1 className="atlas-panel-title mt-1.5 text-[clamp(25px,3.2vw,43px)] font-semibold leading-tight text-[var(--text-primary)]">
+            Ask about this codebase.
           </h1>
           <p className="mt-1 text-[13.5px] text-[var(--text-secondary)]">
             Structured analysis grounded in indexed source context for{' '}
@@ -134,15 +138,15 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
           </p>
         </div>
 
-        <Badge tone={meta?.llm?.live ? 'info' : 'warn'}>
+        <Badge tone={providerConfigured ? "info" : "warn"}>
           <Cpu className="h-3 w-3" />
-          {meta?.llm?.live
-            ? `Provider configured (${meta.llm.mode})`
+          {providerConfigured
+            ? `Server model mode: ${meta?.llm?.mode}`
             : 'No live LLM provider configured'}
         </Badge>
       </div>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(190px,.34fr)_minmax(0,1fr)]">
         {/* Left: Contextual Prompts */}
         <div className="space-y-4">
           {(selectedNode || selectedFilePath) && (
@@ -207,7 +211,7 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
 
         {/* Right: Structured Query + Report */}
         <div className="space-y-5">
-          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-5">
+          <div className="atlas-insights-query border border-[var(--border)] bg-[var(--surface-main)] p-4 sm:p-5">
             <label className="field-label" htmlFor="ai-insight-query">
               Engineering query
             </label>
@@ -220,20 +224,21 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
             />
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs text-[var(--text-muted)]">Provider mode:</span>
-                {(['auto', 'local', 'cloud'] as const).map((m) => (
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Analysis mode">
+                <span className="text-xs text-[var(--text-muted)]">Analysis mode</span>
+                {(['auto', 'local', 'cloud', 'template'] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
                     onClick={() => setProviderMode(m)}
+                    aria-pressed={providerMode === m}
                     className={`rounded-[5px] border px-2.5 py-1 font-mono text-[11px] capitalize ${
                       providerMode === m
                         ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
                         : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
                     }`}
                   >
-                    {m}
+                    {m === "template" ? "Evidence only" : m}
                   </button>
                 ))}
               </div>
@@ -252,41 +257,43 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
             {err && <p className="inline-error mt-3">{err}</p>}
           </div>
 
-          {result ? (
-            <div className="space-y-5 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-main)] p-6">
+          {result && analysis ? (
+            <div className="atlas-insights-result min-w-0 space-y-5 border border-[var(--border-strong)] bg-[var(--surface-main)] p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
-                <div className="flex items-center gap-2">
-                  <span className="text-base font-semibold text-[var(--text-primary)]">
-                    Structured Analysis
-                  </span>
-                  <Badge tone={result.simulated ? 'warn' : 'good'}>
-                    {result.simulated
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                    Structured analysis
+                  </h2>
+                  <Badge tone={analysis.simulated ? 'warn' : 'good'}>
+                    {analysis.simulated
                       ? 'Fallback result (no live model call)'
-                      : `Live response � ${result.provider ?? result.mode ?? 'LLM'}`}
+                      : `Live response � ${analysis.provider ?? analysis.mode ?? 'LLM'}`}
                   </Badge>
                 </div>
                 <span className="font-mono text-xs text-[var(--text-muted)]">
-                  Model: {result.model ?? 'n/a'}
+                  Model: {analysis.model ?? 'n/a'}
                 </span>
               </div>
 
-              {result.warning && (
+              <p className="border-l-2 border-[var(--border-strong)] pl-3 text-[var(--text-secondary)]">{result.question}</p>
+
+              {analysis.warning && (
                 <div className="flex items-start gap-2.5 rounded-[8px] border border-[rgba(215,169,95,0.35)] bg-[var(--warn-soft)] p-3.5 text-xs text-[var(--text-primary)]">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warn)]" />
-                  <span>{result.warning}</span>
+                  <span>{analysis.warning}</span>
                 </div>
               )}
 
-              <StructuredAnswer answer={result.answer} />
+              <StructuredAnswer answer={analysis.answer} />
 
               {/* Source-Backed Evidence & Context Files */}
-              {((result.context_files?.length ?? 0) > 0 || (result.citations?.length ?? 0) > 0) && (
+              {((analysis.context_files?.length ?? 0) > 0 || (analysis.citations?.length ?? 0) > 0) && (
                 <div className="border-t border-[var(--border)] pt-4">
                   <div className="mb-2.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                     Evidence &amp; Related Source Files
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {(result.citations ?? []).map((cit, idx) => (
+                    {(analysis.citations ?? []).map((cit, idx) => (
                       <button
                         key={`${cit.file}-${idx}`}
                         type="button"
@@ -303,8 +310,8 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
                         </span>
                       </button>
                     ))}
-                    {(result.context_files ?? [])
-                      .filter((f) => !(result.citations ?? []).some((c) => c.file === f))
+                    {(analysis.context_files ?? [])
+                      .filter((f) => !(analysis.citations ?? []).some((c) => c.file === f))
                       .map((file) => (
                         <button
                           key={file}
