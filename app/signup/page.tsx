@@ -61,6 +61,7 @@ export default function SignupPage() {
       }
       if (data?.access_token) {
         localStorage.setItem('reporx.token', data.access_token);
+        localStorage.removeItem('reporx.active_project_id');
         if (data?.refresh_token) {
           localStorage.setItem('reporx.refresh_token', String(data.refresh_token));
         }

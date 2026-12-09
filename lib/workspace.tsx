@@ -387,21 +387,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         api.imports(token, projectId).catch(() => [] as ImportRecord[]),
       ]);
       const activeImportId = intel.import_id ?? importList[0]?.id ?? null;
-      let tree: ImportTreeEntry[] = [];
-      if (activeImportId) {
-        try {
-          const treeRes = await api.getImportTree(token, activeImportId);
-          tree = treeRes.tree ?? [];
-        } catch {
-          tree = [];
-        }
-      }
       patch({
         intelligence: intel,
         imports: importList,
         activeImportId,
-        importTree: tree,
+        importTree: [],
       });
+      if (activeImportId) {
+        void api
+          .getImportTree(token, activeImportId)
+          .then((treeRes) => {
+            setState((prev) =>
+              prev.activeImportId === activeImportId
+                ? { ...prev, importTree: treeRes.tree ?? [] }
+                : prev,
+            );
+          })
+          .catch(() => {});
+      }
       return intel;
     },
     [patch],
@@ -447,28 +450,37 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const storedProjectId = readStorage(ACTIVE_PROJECT_KEY);
       let chosenId: string | null = null;
       setState((prev) => {
-        const merged = [...prev.projects];
-        for (const p of projects) {
-          if (!merged.some((existing) => existing.id === p.id)) merged.push(p);
-        }
         const preferred =
-          (prev.activeProjectId && merged.some((p) => p.id === prev.activeProjectId)
+          (prev.activeProjectId && projects.some((p) => p.id === prev.activeProjectId)
             ? prev.activeProjectId
             : null) ??
-          (storedProjectId && merged.some((p) => p.id === storedProjectId)
+          (storedProjectId && projects.some((p) => p.id === storedProjectId)
             ? storedProjectId
-            : merged[0]?.id ?? null);
+            : projects[0]?.id ?? null);
         chosenId = preferred;
-        const activeProject = merged.find((p) => p.id === preferred) ?? prev.activeProject ?? null;
+        const activeProject = projects.find((p) => p.id === preferred) ?? null;
+        const switchedAway = prev.activeProjectId && prev.activeProjectId !== preferred;
         return {
           ...prev,
           tenant,
-          projects: merged.length ? merged : projects,
+          projects,
           activeProjectId: preferred,
           activeProject,
+          ...(switchedAway || !preferred
+            ? {
+                imports: [],
+                activeImportId: null,
+                importTree: [],
+                intelligence: null,
+                selectedNodeId: null,
+                selectedFilePath: null,
+                selectedFileLine: null,
+                selectedFileImportId: null,
+              }
+            : {}),
         };
       });
-      if (chosenId) writeStorage(ACTIVE_PROJECT_KEY, chosenId);
+      writeStorage(ACTIVE_PROJECT_KEY, chosenId);
 
       if (chosenId) {
         await loadProjectIntelligenceBundle(token, chosenId).catch(() => null);
@@ -949,24 +961,59 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setStages([], 'reading');
 
       try {
-        let targetProjectId = state.activeProjectId;
-        if (!targetProjectId) {
-          const project = await api.createProject(
-            token,
-            kind === 'github' ? deriveRepoName(sourceLabel) : sourceLabel.replace(/\.zip$/i, ''),
-            'web-app',
-          );
-          targetProjectId = project.id;
-          writeStorage(ACTIVE_PROJECT_KEY, project.id);
+        const createImportProject = async (existingList: Project[]): Promise<Project> => {
+          const baseName =
+            kind === 'github' ? deriveRepoName(sourceLabel) : sourceLabel.replace(/\.zip$/i, '');
+          const created = await api.createProject(token, baseName, 'web-app');
+          writeStorage(ACTIVE_PROJECT_KEY, created.id);
           patch({
-            projects: [project, ...state.projects],
-            activeProjectId: project.id,
-            activeProject: project,
+            projects: [created, ...existingList],
+            activeProjectId: created.id,
+            activeProject: created,
+            imports: [],
+            activeImportId: null,
+            importTree: [],
+            intelligence: null,
+            selectedNodeId: null,
           });
+          return created;
+        };
+
+        let verifiedProjects = state.projects;
+        let targetProjectId = state.activeProjectId;
+
+        // If workspace sync is still running or project membership hasn't been confirmed yet,
+        // verify against live backend projects so a stale/deleted ID never causes 404.
+        if (state.busy === 'sync' || (targetProjectId && !verifiedProjects.some((p) => p.id === targetProjectId))) {
+          verifiedProjects = await api.projects(token).catch(() => verifiedProjects);
+          if (targetProjectId && !verifiedProjects.some((p) => p.id === targetProjectId)) {
+            targetProjectId = null;
+            writeStorage(ACTIVE_PROJECT_KEY, null);
+          }
+        }
+
+        if (!targetProjectId) {
+          const project = await createImportProject(verifiedProjects);
+          targetProjectId = project.id;
         }
 
         setStages([], 'reading');
-        const imported = await executeImport(targetProjectId);
+        let imported: ImportRecord;
+        try {
+          imported = await executeImport(targetProjectId);
+        } catch (importErr) {
+          if (importErr instanceof ApiError && importErr.status === 404) {
+            // Active project was deleted or belongs to a prior account; refresh and create a clean project.
+            const liveProjects = await api.projects(token).catch(() => []);
+            const fallbackProject = await createImportProject(
+              liveProjects.filter((p) => p.id !== targetProjectId),
+            );
+            targetProjectId = fallbackProject.id;
+            imported = await executeImport(targetProjectId);
+          } else {
+            throw importErr;
+          }
+        }
 
         const warnings: string[] = [];
         if (imported.status === 'quarantined') {
@@ -1138,11 +1185,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
         let projectId = state.activeProjectId;
         let projects = state.projects;
+        if (!projectId && (state.busy === 'sync' || projects.length === 0)) {
+          const liveProjects = await api.projects(token).catch(() => projects);
+          projects = liveProjects;
+          const storedId = readStorage(ACTIVE_PROJECT_KEY);
+          const matched =
+            (storedId && liveProjects.find((p) => p.id === storedId)) ?? liveProjects[0] ?? null;
+          if (matched) {
+            projectId = matched.id;
+            writeStorage(ACTIVE_PROJECT_KEY, matched.id);
+            patch({ projects: liveProjects, activeProjectId: matched.id, activeProject: matched });
+          }
+        }
         if (!projectId) {
           const project = await api.createProject(token, projectName(brief), template);
           projectId = project.id;
           projects = [project, ...projects];
-          patch({ projects, activeProjectId: project.id });
+          writeStorage(ACTIVE_PROJECT_KEY, project.id);
+          patch({ projects, activeProjectId: project.id, activeProject: project });
         }
 
         const spec = await api.generateSpec(token, {
@@ -1172,7 +1232,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         fail(error);
       }
     },
-    [fail, patch, state.activeProjectId, state.meta, state.projects, state.token],
+    [fail, patch, state.activeProjectId, state.busy, state.meta, state.projects, state.token],
   );
 
   const startRun = useCallback(

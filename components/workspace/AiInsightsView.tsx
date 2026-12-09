@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { AIReviewResponse, ViewKey } from '../../lib/types';
 import { useWorkspace } from '../../lib/workspace';
-import { Badge, Button, Empty } from '../ui';
+import { Badge, Button, CopyButton, Empty } from '../ui';
 
 const CONTEXT_PROMPTS = [
   { label: 'Explain this project', prompt: 'Explain the end-to-end architecture of this project, including entrypoints, API routes, services, and data models.' },
@@ -21,6 +21,14 @@ const CONTEXT_PROMPTS = [
   { label: 'Explain dependencies', prompt: 'Summarize internal module imports and external dependencies, highlighting tightly coupled components.' },
   { label: 'Analyze architectural impact', prompt: 'Identify architectural bottlenecks, cross-layer coupling risks, and recommended structural improvements.' },
   { label: 'Explain security findings', prompt: 'Review the highest-risk security, validation, and secret/taint findings in this indexed codebase.' },
+];
+
+const TASK_PROMPT_TEMPLATES = [
+  { id: 'security_fix', label: 'Security Fix', goal: 'Fix the security or validation issue cleanly without breaking existing contracts.', criteria: 'Add regression tests, preserve auth/tenant checks, and avoid unsafe shell or secret exposure.' },
+  { id: 'bug_fix', label: 'Bug Fix', goal: 'Diagnose and fix the root cause defect in this module with minimal surface changes.', criteria: 'Reproduce failure first, verify edge cases, and confirm existing integration tests stay green.' },
+  { id: 'feature', label: 'Feature Spec', goal: 'Design and implement a new capability fitting the existing architecture and API conventions.', criteria: 'Follow repository types/schemas, keep functions small, and include end-to-end tests.' },
+  { id: 'refactor', label: 'Refactor', goal: 'Simplify shared logic and reduce coupling across layers while preserving behavior.', criteria: 'Remove duplicated paths, preserve API responses, and verify typecheck/lint.' },
+  { id: 'tests', label: 'Test Plan', goal: 'Write focused automated unit and integration tests covering happy paths and failure states.', criteria: 'Assert real invariants without mocking away the core module under test.' },
 ];
 
 function renderInlineCode(text: string) {
@@ -118,6 +126,7 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
   );
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [taskKind, setTaskKind] = useState<string>('security_fix');
   const [localResult, setLocalResult] = useState<{ response: AIReviewResponse; question: string } | null>(null);
   const persistedResult =
     aiInsightsResult && aiInsightsResult.projectId === activeProjectId
@@ -125,6 +134,28 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
       : null;
   const result = localResult ?? persistedResult;
   const analysis = result?.response;
+
+  const generatedCodingPrompt = useMemo(() => {
+    const tpl = TASK_PROMPT_TEMPLATES.find((item) => item.id === taskKind) ?? TASK_PROMPT_TEMPLATES[0];
+    const targetFiles = Array.from(
+      new Set(
+        [
+          selectedFilePath,
+          selectedNode?.file,
+          ...(analysis?.citations ?? []).map((c) => `${c.file}:${c.line ?? 1}`),
+          ...(analysis?.context_files ?? []),
+        ].filter((v): v is string => Boolean(v)),
+      ),
+    ).slice(0, 6);
+    return [
+      `# ${tpl.label} Prompt — ${activeProject?.name ?? 'Repository'}`,
+      `Goal: ${tpl.goal}`,
+      `Query Context: ${question.trim() || tpl.goal}`,
+      targetFiles.length ? `Target Files:\n${targetFiles.map((f) => `- ${f}`).join('\n')}` : 'Target Files:\n- Determine from indexed snapshot',
+      `Acceptance Criteria:\n- ${tpl.criteria}`,
+      'Constraints:\n- Cite verified file paths and line numbers.\n- Preserve existing public API schemas and security controls.',
+    ].join('\n\n');
+  }, [activeProject?.name, analysis?.citations, analysis?.context_files, question, selectedFilePath, selectedNode?.file, taskKind]);
 
   const runAnalysis = async (customPrompt?: string) => {
     const q = (customPrompt ?? question).trim();
@@ -395,6 +426,41 @@ export function AiInsightsView({ onNavigate }: { onNavigate: (view: ViewKey) => 
               Select an intelligence action on the left or submit a query above. Source-backed citations are returned alongside model/fallback status.
             </Empty>
           )}
+
+          {/* Grounded AI Coding Prompt Builder */}
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Prompt Workspace
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  Copy a repository-grounded prompt with target files and acceptance criteria for external coding tools.
+                </p>
+              </div>
+              <CopyButton value={generatedCodingPrompt} label="Copy prompt" />
+            </div>
+            <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Prompt template mode">
+              {TASK_PROMPT_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => setTaskKind(tpl.id)}
+                  aria-pressed={taskKind === tpl.id}
+                  className={`rounded-[5px] border px-2.5 py-1 font-mono text-[11px] ${
+                    taskKind === tpl.id
+                      ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
+            <pre className="mt-3 max-h-48 overflow-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-page)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap">
+              {generatedCodingPrompt}
+            </pre>
+          </div>
         </div>
       </div>
     </div>

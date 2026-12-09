@@ -23,12 +23,19 @@ import {
   Code2,
   Compass,
   FolderGit2,
+  GitFork,
   Layers,
   LayoutGrid,
   Maximize2,
   Minimize2,
   Network,
+  Pause,
+  Play,
+  RotateCcw,
   Search,
+  SkipBack,
+  SkipForward,
+  Square,
   X,
 } from 'lucide-react';
 import {
@@ -117,6 +124,13 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
 
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
+
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const [walkthroughPlaying, setWalkthroughPlaying] = useState(false);
+  const [walkthroughEntryId, setWalkthroughEntryId] = useState<string | null>(null);
+  const [walkthroughStepIdx, setWalkthroughStepIdx] = useState(0);
+  const [walkthroughSpeedMs, setWalkthroughSpeedMs] = useState<number>(1100);
+  const [branchChoices, setBranchChoices] = useState<Record<string, string>>({});
 
   const [snippet, setSnippet] = useState<{
     loading: boolean;
@@ -220,7 +234,154 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
     );
   }, [intelligence?.graph?.nodes, search]);
 
+  const entryCandidates = useMemo(() => {
+    if (layoutNodes.length === 0) return [] as Node<SystemNodePayload>[];
+    const inDegree = new Map<string, number>();
+    const outDegree = new Map<string, number>();
+    for (const node of layoutNodes) {
+      inDegree.set(node.id, 0);
+      outDegree.set(node.id, 0);
+    }
+    for (const edge of layoutEdges) {
+      outDegree.set(edge.source, (outDegree.get(edge.source) ?? 0) + 1);
+      inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
+    }
+    return [...layoutNodes].sort((a, b) => {
+      const aScore = (inDegree.get(a.id) === 0 ? 0 : 2) + (a.data.layer === 'frontend' || a.data.layer === 'api' ? 0 : 1) - ((outDegree.get(a.id) ?? 0) > 0 ? 0.5 : 0);
+      const bScore = (inDegree.get(b.id) === 0 ? 0 : 2) + (b.data.layer === 'frontend' || b.data.layer === 'api' ? 0 : 1) - ((outDegree.get(b.id) ?? 0) > 0 ? 0.5 : 0);
+      if (aScore !== bScore) return aScore - bScore;
+      return a.data.raw.label.localeCompare(b.data.raw.label);
+    });
+  }, [layoutEdges, layoutNodes]);
+
+  const activeEntryId =
+    (walkthroughEntryId && layoutNodes.some((n) => n.id === walkthroughEntryId)
+      ? walkthroughEntryId
+      : entryCandidates[0]?.id) ?? null;
+
+  const walkthroughSteps = useMemo(() => {
+    if (!activeEntryId) return [] as Array<{ nodeId: string; incomingEdgeId: string | null; outgoingEdges: Edge<SystemEdgePayload>[] }>;
+    const outBySource = new Map<string, Edge<SystemEdgePayload>[]>();
+    for (const edge of layoutEdges) {
+      const list = outBySource.get(edge.source) ?? [];
+      list.push(edge);
+      outBySource.set(edge.source, list);
+    }
+    const visited = new Set<string>();
+    const steps: Array<{ nodeId: string; incomingEdgeId: string | null; outgoingEdges: Edge<SystemEdgePayload>[] }> = [];
+    let currentId: string | null = activeEntryId;
+    let incomingEdgeId: string | null = null;
+    const maxSteps = Math.max(1, layoutNodes.length);
+
+    while (currentId && !visited.has(currentId) && steps.length < maxSteps) {
+      visited.add(currentId);
+      const candidates: Edge<SystemEdgePayload>[] = outBySource.get(currentId) ?? [];
+      const outgoing = candidates.filter((edge) => !visited.has(edge.target));
+      steps.push({ nodeId: currentId, incomingEdgeId, outgoingEdges: outgoing });
+      if (outgoing.length === 0) break;
+      const chosenEdgeId = branchChoices[currentId];
+      const nextEdge: Edge<SystemEdgePayload> = outgoing.find((e) => e.id === chosenEdgeId) ?? outgoing[0];
+      currentId = nextEdge.target;
+      incomingEdgeId = nextEdge.id;
+    }
+    return steps;
+  }, [activeEntryId, branchChoices, layoutEdges, layoutNodes.length]);
+
+  const safeStepIdx = Math.min(walkthroughStepIdx, Math.max(0, walkthroughSteps.length - 1));
+  const currentStep = walkthroughOpen ? walkthroughSteps[safeStepIdx] ?? null : null;
+
+  useEffect(() => {
+    if (!walkthroughOpen || !walkthroughPlaying || walkthroughSteps.length === 0) return;
+    if (safeStepIdx >= walkthroughSteps.length - 1) {
+      setWalkthroughPlaying(false);
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setWalkthroughStepIdx((prev) => Math.min(prev + 1, walkthroughSteps.length - 1));
+    }, walkthroughSpeedMs);
+    return () => window.clearTimeout(id);
+  }, [safeStepIdx, walkthroughOpen, walkthroughPlaying, walkthroughSpeedMs, walkthroughSteps.length]);
+
+  useEffect(() => {
+    if (!walkthroughOpen || !currentStep) return;
+    setSelectedNodeId(currentStep.nodeId);
+    setEdgeSelection(null);
+    const activeLayoutNode = layoutNodes.find((n) => n.id === currentStep.nodeId);
+    if (activeLayoutNode) {
+      void fitView({
+        nodes: [{ id: activeLayoutNode.id }],
+        padding: 1.4,
+        maxZoom: 1.15,
+        duration: movementDuration,
+      });
+    }
+  }, [currentStep, fitView, layoutNodes, movementDuration, setSelectedNodeId, walkthroughOpen]);
+
+  const startWalkthrough = () => {
+    if (layoutNodes.length === 0) return;
+    if (collapsedLayers.size > 0 && (intelligence?.graph.nodes.length ?? 0) <= 60) {
+      setGroupOverride({ key: importKey, layers: NO_GROUPING });
+    }
+    setWalkthroughStepIdx(0);
+    setWalkthroughOpen(true);
+    setWalkthroughPlaying(true);
+  };
+
+  const stopWalkthrough = () => {
+    setWalkthroughPlaying(false);
+    setWalkthroughOpen(false);
+    setWalkthroughStepIdx(0);
+    refit();
+  };
+
   const { nodes, edges } = useMemo(() => {
+    if (walkthroughOpen && walkthroughSteps.length > 0 && currentStep) {
+      const visitedNodes = new Set(walkthroughSteps.slice(0, safeStepIdx).map((s) => s.nodeId));
+      const visitedEdges = new Set(
+        walkthroughSteps
+          .slice(0, safeStepIdx)
+          .map((s) => s.incomingEdgeId)
+          .filter((id): id is string => Boolean(id)),
+      );
+      const activeEdgeId = currentStep.incomingEdgeId;
+      const wEdges = layoutEdges.map((edge) => {
+        if (!edge.data) return edge;
+        const isCurrent = edge.id === activeEdgeId;
+        const isPast = visitedEdges.has(edge.id);
+        return {
+          ...edge,
+          markerEnd: (isCurrent || isPast) && typeof edge.markerEnd === 'object'
+            ? { ...edge.markerEnd, color: isCurrent ? 'var(--accent)' : 'var(--good)' }
+            : edge.markerEnd,
+          data: {
+            ...edge.data,
+            playbackActive: isCurrent,
+            playbackVisited: isPast,
+            pulse: !reducedMotion && isCurrent,
+            dimmed: !isCurrent && !isPast,
+          },
+        };
+      });
+      const wNodes = layoutNodes.map((node) => {
+        const playbackState: 'active' | 'visited' | 'pending' =
+          node.id === currentStep.nodeId
+            ? 'active'
+            : visitedNodes.has(node.id)
+              ? 'visited'
+              : 'pending';
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            playbackState,
+            highlighted: node.id === currentStep.nodeId,
+            dimmed: playbackState === 'pending',
+          },
+        };
+      });
+      return { nodes: wNodes, edges: wEdges };
+    }
+
     const canFocusNode = selectedNodeId && layoutNodes.some((node) => node.id === selectedNodeId);
     if (!canFocusNode && !selectedEdgeId) return { nodes: layoutNodes, edges: layoutEdges };
     const pulseEdgeId = selectedEdgeId
@@ -253,7 +414,17 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
       data: { ...node.data, dimmed: !connected.has(node.id), highlighted: node.id === selectedNodeId },
     }));
     return { nodes, edges };
-  }, [layoutEdges, layoutNodes, reducedMotion, selectedEdgeId, selectedNodeId]);
+  }, [
+    currentStep,
+    layoutEdges,
+    layoutNodes,
+    reducedMotion,
+    safeStepIdx,
+    selectedEdgeId,
+    selectedNodeId,
+    walkthroughOpen,
+    walkthroughSteps,
+  ]);
 
   function jumpToNode(node: IntelligenceGraphNode) {
     setScopeNodeId(node.id);
@@ -490,6 +661,20 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                 )}
               </div>
 
+              <button
+                type="button"
+                onClick={walkthroughOpen ? stopWalkthrough : startWalkthrough}
+                aria-pressed={walkthroughOpen}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-[5px] border px-2.5 text-[11px] font-medium transition ${
+                  walkthroughOpen
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
+                    : 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)]'
+                }`}
+              >
+                {walkthroughOpen ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                <span>{walkthroughOpen ? 'Stop Flow' : 'Start Flow'}</span>
+              </button>
+
               <button type="button" className="btn btn-sm" aria-expanded={layerMenuOpen} disabled={Boolean(scope)} onClick={() => setLayerMenuOpen(!layerMenuOpen)}>
                 <Layers size={13} /> Layers
               </button>
@@ -607,6 +792,165 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
               </button>
             </div>
           </FlowPanel>
+
+          {/* Walkthrough Playback Deck */}
+          {walkthroughOpen && walkthroughSteps.length > 0 && currentStep && (
+            <FlowPanel position="bottom-center" className="!mb-14 !mx-3 w-[calc(100%-24px)] max-w-[760px]">
+              <div className="atlas-glass rounded-[10px] border border-[var(--border-strong)] p-3 shadow-[var(--shadow-overlay)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone="accent">Architecture Walkthrough — Static Analysis</Badge>
+                    <span className="font-mono text-[11px] text-[var(--text-primary)]">
+                      Step {safeStepIdx + 1} / {walkthroughSteps.length}
+                      {safeStepIdx === walkthroughSteps.length - 1 ? ' · Completed' : ''}
+                    </span>
+                    <span className="truncate font-mono text-[11px] text-[var(--accent)]">
+                      {rawById.get(currentStep.nodeId)?.label ?? currentStep.nodeId}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalkthroughPlaying(false);
+                        setWalkthroughStepIdx((prev) => Math.max(0, prev - 1));
+                      }}
+                      disabled={safeStepIdx <= 0}
+                      aria-label="Step backward"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] disabled:opacity-35"
+                    >
+                      <SkipBack className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (safeStepIdx >= walkthroughSteps.length - 1) {
+                          setWalkthroughStepIdx(0);
+                          setWalkthroughPlaying(true);
+                        } else {
+                          setWalkthroughPlaying((p) => !p);
+                        }
+                      }}
+                      aria-label={walkthroughPlaying ? 'Pause walkthrough' : 'Play or resume walkthrough'}
+                      className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-medium text-[var(--accent)]"
+                    >
+                      {walkthroughPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                      <span>{walkthroughPlaying ? 'Pause' : safeStepIdx >= walkthroughSteps.length - 1 ? 'Replay' : 'Resume'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalkthroughPlaying(false);
+                        setWalkthroughStepIdx((prev) => Math.min(prev + 1, walkthroughSteps.length - 1));
+                      }}
+                      disabled={safeStepIdx >= walkthroughSteps.length - 1}
+                      aria-label="Step forward"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] disabled:opacity-35"
+                    >
+                      <SkipForward className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalkthroughStepIdx(0);
+                        setWalkthroughPlaying(true);
+                      }}
+                      aria-label="Restart walkthrough"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                    <select
+                      aria-label="Playback speed"
+                      value={walkthroughSpeedMs}
+                      onChange={(e) => setWalkthroughSpeedMs(Number(e.target.value))}
+                      className="h-7 rounded-[5px] border border-[var(--border)] bg-[var(--bg-page)] px-1.5 font-mono text-[10.5px] text-[var(--text-primary)]"
+                    >
+                      <option value={1700}>0.5x</option>
+                      <option value={1100}>1x</option>
+                      <option value={550}>2x</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={stopWalkthrough}
+                      aria-label="Stop walkthrough"
+                      className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--surface-elevated)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>Stop</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2 text-[11px]">
+                  <label className="flex items-center gap-1.5 text-[var(--text-muted)]">
+                    <span className="shrink-0 font-mono text-[10px] uppercase">Entrypoint:</span>
+                    <select
+                      aria-label="Walkthrough entrypoint"
+                      value={activeEntryId ?? ''}
+                      onChange={(e) => {
+                        setWalkthroughEntryId(e.target.value);
+                        setWalkthroughStepIdx(0);
+                      }}
+                      className="max-w-[200px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-page)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-primary)]"
+                    >
+                      {entryCandidates.slice(0, 40).map((cand) => (
+                        <option key={cand.id} value={cand.id}>
+                          {cand.data.raw.label} ({cand.data.layer})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {currentStep.outgoingEdges.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--text-muted)]">
+                        <GitFork className="h-3 w-3" /> Branch:
+                      </span>
+                      {currentStep.outgoingEdges.slice(0, 4).map((edge) => {
+                        const chosen = branchChoices[currentStep.nodeId] ?? currentStep.outgoingEdges[0]?.id;
+                        const activeBranch = chosen === edge.id;
+                        return (
+                          <button
+                            key={edge.id}
+                            type="button"
+                            onClick={() => {
+                              setBranchChoices((prev) => ({ ...prev, [currentStep.nodeId]: edge.id }));
+                              setWalkthroughStepIdx((prev) => prev + 1);
+                            }}
+                            className={`rounded-[5px] border px-2 py-0.5 font-mono text-[10px] ${
+                              activeBranch
+                                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {edge.data?.kind ?? 'next'} → {rawById.get(edge.target)?.label ?? edge.target}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {rawById.get(currentStep.nodeId)?.file && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const raw = rawById.get(currentStep.nodeId);
+                        if (!raw?.file) return;
+                        openCodeFile(raw.file, raw.line ?? null);
+                        onNavigate('code_explorer');
+                      }}
+                      className="inline-flex items-center gap-1 font-mono text-[10.5px] text-[var(--accent)] hover:underline"
+                    >
+                      <Code2 className="h-3 w-3" />
+                      <span>Open Source</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </FlowPanel>
+          )}
 
           {/* Legend */}
           <FlowPanel position="bottom-left" className="atlas-map-counts !mb-11 !ml-3">

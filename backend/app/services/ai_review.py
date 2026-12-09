@@ -844,40 +844,67 @@ _CITATION_RE = re.compile(r"`([^`\n]+):(\d+)`")
 
 
 def _review_prompt(question: str, snippets: list[dict], citations: list[dict]) -> str:
-    headings = "\n".join(_REVIEW_HEADINGS)
+    targets_list = [f"{cite['file']}:{cite['line']}" for cite in citations]
+    example_cite = targets_list[0] if targets_list else "path/to/file.py:1"
     context = json.dumps(
         {
             "question": question,
             "snippets": snippets,
-            "citation_targets": [f"{cite['file']}:{cite['line']}" for cite in citations],
+            "citation_targets": targets_list,
         },
         ensure_ascii=False,
     )
     return (
-        "Answer in Markdown with these four headings in order and no preamble.\n"
-        f"{headings}\n"
-        "Use 1-3 short bullets in each section. In Direct answer and Evidence, cite a listed "
-        "target as `path:line` in every bullet. Use `- None.` for empty gaps or next checks.\n"
+        "Output ONLY Markdown using these exact four ## headings in order, with NO preamble and NO code fences.\n"
+        "Every line under each heading MUST start with `- ` (1 to 4 bullets per section).\n"
+        "In `## Direct answer` and `## Evidence`, cite ONLY exact `path:line` values from `citation_targets` wrapped in backticks.\n"
+        "Example shape:\n"
+        "## Direct answer\n"
+        f"- Short answer grounded in `{example_cite}`.\n"
+        "## Evidence\n"
+        f"- `{example_cite}` - explains the relevant symbol or route.\n"
+        "## Gaps / uncertainty\n"
+        "- None.\n"
+        "## Next checks\n"
+        "- None.\n"
         f"REVIEW DATA\n{context}"
     )
 
 
 def _validated_answer(answer: str, citations: list[dict]) -> str | None:
     """Accept only structured answers with citations to the evidence actually sent."""
-    answer = redact((answer or "").strip()).replace("\r\n", "\n")
-    if not citations or not answer.startswith(_REVIEW_HEADINGS[0] + "\n") or "```" in answer:
+    raw = redact((answer or "").strip()).replace("\r\n", "\n")
+    if not citations or not raw.startswith(_REVIEW_HEADINGS[0] + "\n") or "```" in raw:
         return None
-    headings = list(_HEADING_RE.finditer(answer))
+    headings = list(_HEADING_RE.finditer(raw))
     if tuple(match.group() for match in headings) != _REVIEW_HEADINGS:
         return None
     targets = {(cite["file"], str(cite["line"])) for cite in citations}
-    if not set(_CITATION_RE.findall(answer)) <= targets:
+    cited_pairs = set(_CITATION_RE.findall(raw))
+    if not cited_pairs or not cited_pairs <= targets:
         return None
+
+    normalized_sections: list[str] = []
+    evidence_citations = 0
     for index, heading in enumerate(headings):
-        end = headings[index + 1].start() if index + 1 < len(headings) else len(answer)
-        bullets = [line for line in answer[heading.end() : end].splitlines() if line.strip()]
-        if not 1 <= len(bullets) <= 3 or any(not line.startswith("- ") for line in bullets):
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(raw)
+        section_lines = [
+            line.strip() for line in raw[heading.end() : end].splitlines() if line.strip()
+        ]
+        if not 1 <= len(section_lines) <= 5:
             return None
-        if index < 2 and any(not _CITATION_RE.search(line) for line in bullets):
-            return None
-    return answer
+        bullets: list[str] = []
+        for line in section_lines:
+            bullet = line if line.startswith("- ") else f"- {line.lstrip('*• ').strip()}"
+            if index < 2 and _CITATION_RE.search(bullet):
+                evidence_citations += 1
+            bullets.append(bullet)
+        normalized_sections.append(f"{heading.group()}\n" + "\n".join(bullets))
+
+    if evidence_citations == 0:
+        return None
+    normalized = "\n".join(normalized_sections)
+    # Preserve verbatim output when already formatted cleanly as `- ` bullets.
+    if raw == normalized:
+        return raw
+    return normalized

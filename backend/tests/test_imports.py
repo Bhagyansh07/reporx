@@ -627,3 +627,47 @@ def test_import_diff_tracks_added_removed_and_modified_files() -> None:
             assert foreign.status_code == 404
     finally:
         _cleanup(tenant_ids=tenant_ids, user_ids=[owner])
+
+
+async def test_delete_project_removes_local_import_snapshot_files(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from app.services import projects as projects_service
+
+    monkeypatch.setattr(imports_service, "_imports_root", lambda: tmp_path)
+    tenant_id = uuid.uuid4()
+    project_id = uuid.uuid4()
+    import_id = uuid.uuid4()
+    snap_dir = imports_service.import_dir(tenant_id, import_id)
+    snap_dir.mkdir(parents=True)
+    (snap_dir / "main.py").write_text("print('hi')\n", encoding="utf-8")
+
+    fake_project = SimpleNamespace(id=project_id, tenant_id=tenant_id)
+    monkeypatch.setattr(projects_service, "get_project", lambda *a, **kw: _async_val(fake_project))
+
+    class ScalarResult:
+        def all(self):
+            return [import_id]
+
+    class FakeExecResult:
+        def scalars(self):
+            return ScalarResult()
+
+    class Session:
+        async def execute(self, stmt):
+            return FakeExecResult()
+
+        async def delete(self, obj):
+            pass
+
+        async def flush(self):
+            pass
+
+    await projects_service.delete_project(Session(), tenant_id=tenant_id, project_id=project_id)
+    assert not snap_dir.exists()
+
+
+async def _async_val(val):
+    return val

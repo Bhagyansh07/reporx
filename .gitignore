@@ -1,4 +1,4 @@
-﻿# RepoRx
+# RepoRx
 # Python
 __pycache__/
 *.py[cod]
@@ -44,4 +44,6 @@ pgdata/
 
 # Local dev helpers
 backend/_tmp_run*.py
+artifacts/
+supabase/.temp/
 

@@ -4,6 +4,7 @@ import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import {
   AlertTriangle,
   Braces,
+  CheckCircle2,
   Database,
   Expand,
   Globe,
@@ -25,15 +26,24 @@ export function SystemNode({ data, selected }: NodeProps<Node<SystemNodePayload>
   const meta = LAYER_META[data.layer];
   const Icon = data.isCluster ? Layers : LAYER_ICONS[data.layer];
   const isHorizontal = data.direction === 'LR';
+  const playback = data.playbackState;
+  const isActive = playback === 'active';
+  const isVisited = playback === 'visited';
+  const isFocused = Boolean(selected || data.highlighted || isActive);
 
   return (
     <div
-      data-focused={selected || data.highlighted}
-      className={`atlas-map-node group relative w-[216px] border px-3 py-2.5 text-left transition-[opacity,border-color] duration-150 ${
-        selected || data.highlighted
-          ? 'border-[var(--accent)] bg-[var(--surface-elevated)]'
-          : 'border-[var(--workspace-rule)] bg-[var(--surface-main)] hover:border-[var(--text-muted)]'
-      } ${data.dimmed ? 'opacity-30' : 'opacity-100'}`}
+      data-focused={isFocused}
+      data-playback={playback ?? 'idle'}
+      className={`atlas-map-node group relative w-[216px] border px-3 py-2.5 text-left transition-[opacity,border-color,box-shadow] duration-150 ${
+        isActive
+          ? 'border-[var(--accent)] bg-[var(--surface-elevated)] ring-2 ring-[var(--accent)]/40 shadow-[0_0_0_4px_rgba(198,233,106,0.12)]'
+          : isFocused
+            ? 'border-[var(--accent)] bg-[var(--surface-elevated)]'
+            : isVisited
+              ? 'border-[var(--good)] bg-[var(--surface-main)]'
+              : 'border-[var(--workspace-rule)] bg-[var(--surface-main)] hover:border-[var(--text-muted)]'
+      } ${data.dimmed || playback === 'pending' ? 'opacity-35' : 'opacity-100'}`}
     >
       <Handle
         type="target"
@@ -51,6 +61,14 @@ export function SystemNode({ data, selected }: NodeProps<Node<SystemNodePayload>
         </span>
 
         <div className="flex items-center gap-1">
+          {isActive && (
+            <span className="rounded-[4px] bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+              Active
+            </span>
+          )}
+          {isVisited && (
+            <CheckCircle2 className="h-3 w-3 text-[var(--good)]" aria-label="Visited step" />
+          )}
           {data.findingsCount > 0 && (
             <span
               title={`${data.findingsCount} finding(s) in this file`}

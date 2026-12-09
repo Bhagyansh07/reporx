@@ -118,7 +118,7 @@ export const DOCS_GUIDES: DocArticle[] = [
         headers: ['Source', 'Endpoint', 'Notes'],
         rows: [
           ['GitHub URL', 'POST /api/projects/{id}/imports/github', 'Supports public HTTPS URLs and optional branch/tag ref.'],
-          ['ZIP Upload', 'POST /api/projects/{id}/imports/upload', 'Multipart form upload; max 25 MB compressed and 500 files in demo limits.'],
+          ['ZIP Upload', 'POST /api/projects/{id}/imports/upload', 'Multipart form upload; max 25 MB compressed, 250 MB uncompressed, 10 MB per file, 20,000 raw entries, and 2,500 extracted files.'],
         ],
       },
       { type: 'h2', id: 'safety-pipeline', text: 'Safety checks on import' },
@@ -196,11 +196,12 @@ export const DOCS_GUIDES: DocArticle[] = [
       { type: 'h2', id: 'languages', text: 'Language & framework matrix' },
       {
         type: 'table',
-        headers: ['Ecosystem', 'Parsing Depth', 'Framework Hints'],
+        headers: ['Ecosystem', 'Actual Analysis Depth', 'Framework / Recognition Scope'],
         rows: [
-          ['Python (.py)', 'Full Python AST (functions, classes, imports, calls)', 'FastAPI, Django, Flask'],
-          ['TypeScript / JavaScript (.ts, .tsx, .js, .jsx)', 'Regex imports, declarations, Next.js route conventions', 'Next.js, React, Express, Vue, NestJS'],
-          ['Schemas & Manifests', 'Prisma schema regex, package.json, requirements.txt, pyproject.toml', 'Prisma, Docker, Spring'],
+          ['Python (.py)', 'Full Python AST (functions, classes, decorators, imports, direct calls)', 'FastAPI, Flask, Django routes & SQLAlchemy/Django models'],
+          ['TypeScript / JavaScript (.ts, .tsx, .js, .jsx)', 'Regex & path heuristics (relative imports, exported HTTP verbs, route conventions)', 'Next.js, React, Express (heuristic only; not compiler TS AST)'],
+          ['Schemas & Manifests', 'Regex/JSON inspection of package.json, requirements.txt, pyproject.toml, schema.prisma', 'Prisma models plus manifest-only framework hints (e.g., Vue, NestJS, Spring)'],
+          ['Other extensions (Go, Rust, Java, Ruby, PHP, C#, SQL, YAML, MD)', 'File tree & lexical BM25 retrieval only', 'Extension recognition and secret/taint scanning; no deep AST graph parsing'],
         ],
       },
     ],
@@ -290,11 +291,12 @@ export const DOCS_GUIDES: DocArticle[] = [
       {
         type: 'ul',
         items: [
+          'Start Flow / Architecture Walkthrough — Static Analysis: animate directed traversal from a chosen entrypoint with Play, Pause/Resume, Step Backward/Forward, Speed (0.5x/1x/2x), Branch selection chips, and Open Source jump.',
+          'Static walkthroughs visualize static dependency/call edges and do NOT execute uploaded repositories (recorded runtime execution traces are shown separately when OTel spans are ingested).',
           'Search nodes by label, kind, or file path to dim unrelated branches.',
           'Toggle architectural layer filters (Frontend, API, Backend, Data, External).',
           'Switch between Left-to-Right (LR) and Top-to-Bottom (TB) automatic Dagre layouts.',
-          'Click any node to inspect its source snippet, incoming/outgoing connections, and findings.',
-          'Click any edge to inspect relationship kind, evidence source, and confidence.',
+          'Click any node or edge to inspect source evidence, confidence, and findings.',
         ],
       },
     ],
@@ -323,13 +325,13 @@ export const DOCS_GUIDES: DocArticle[] = [
       { type: 'h2', id: 'grounded-context', text: 'How context is selected' },
       {
         type: 'p',
-        text: 'POST /api/projects/{project_id}/ai-review selects relevant indexed routes, models, and entrypoints matching your question and sends up to 6 excerpts to the configured LLM router (Ollama or cloud provider).',
+        text: 'POST /api/projects/{project_id}/ai-review runs deterministic lexical BM25 retrieval over imported source chunks (up to 5 top excerpts plus symbol hits) and sends verified citation targets to local Ollama (e.g., qwen2.5-coder:1.5b-instruct) or configured cloud providers.',
       },
       {
         type: 'callout',
         tone: 'warn',
-        title: 'Fallback disclosure',
-        text: 'When no LLM key or local Ollama endpoint is configured, the API returns a deterministic template review with simulated: true and an explicit warning banner.',
+        title: 'Provenance & fallback disclosure',
+        text: 'Responses explicitly report LIVE_OLLAMA, LIVE_CLOUD_PROVIDER, DETERMINISTIC_EVIDENCE_FALLBACK (e.g., if quarantined or offline), or UNAVAILABLE. Fallback answers never pose as LLM reasoning.',
       },
     ],
   },
@@ -385,7 +387,7 @@ export const DOCS_GUIDES: DocArticle[] = [
       { type: 'h2', id: 'guided-fix', text: 'Isolated-copy guided fixes' },
       {
         type: 'p',
-        text: 'POST /api/security/findings/{finding_id}/guided-fix builds a remediation diff plan from imported source. Passing apply=true writes only to an isolated temporary copy—never mutating your original import—and optionally runs an allowlisted test command.',
+        text: 'POST /api/security/findings/{finding_id}/fix-prompt builds a grounded remediation prompt, while /guided-fix builds a patch plan or applies it only to an isolated temporary copy—never mutating your original import—and performs static rescanning (`tests_ran: false`; arbitrary uploaded repo tests are not executed on host). Public Cloudflare edge deployments intentionally restrict /guided-fix while keeping /fix-prompt active.',
       },
     ],
   },
@@ -393,13 +395,18 @@ export const DOCS_GUIDES: DocArticle[] = [
     slug: 'comparing-versions',
     category: 'Product Guides',
     title: 'Comparing Project Versions',
-    summary: 'Comparing scan snapshots across runs to track new, resolved, and recurring findings.',
+    summary: 'Comparing uploaded/cloned import manifests (SHA-256 snapshot diff) and comparing scan findings across runs.',
     status: 'Core',
     blocks: [
-      { type: 'h2', id: 'snapshot-diff', text: 'Baseline scan diffing' },
+      { type: 'h2', id: 'snapshot-diff', text: '1. Import snapshot diffing' },
       {
         type: 'p',
-        text: 'GET /api/runs/{run_id}/security/compare diffs the latest two stored scan snapshots for a run and categorizes findings into new, resolved, and recurring counts.',
+        text: 'GET /api/projects/{project_id}/imports/diff compares any two imported snapshots by stored SHA-256 manifest hashes and byte sizes, returning added, removed, modified, and unchanged files without re-reading redacted secrets. (Note: RepoRx compares stored import snapshots, not arbitrary remote Git commit history.)',
+      },
+      { type: 'h2', id: 'scan-diff', text: '2. Security scan baseline comparison' },
+      {
+        type: 'p',
+        text: 'GET /api/runs/{run_id}/security/compare diffs the latest two stored scan snapshots for a build run and categorizes findings into new, resolved, and recurring counts.',
       },
     ],
   },

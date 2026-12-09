@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ApiError
-from app.models.work import Project
+from app.models.work import Project, ProjectImport
 
 
 async def list_projects(session: AsyncSession, *, tenant_id: UUID) -> list[Project]:
@@ -103,5 +103,17 @@ async def update_project(
 
 async def delete_project(session: AsyncSession, *, tenant_id: UUID, project_id: UUID) -> None:
     project = await get_project(session, tenant_id=tenant_id, project_id=project_id)
+    import_ids_result = await session.execute(
+        select(ProjectImport.id).where(
+            ProjectImport.project_id == project_id,
+            ProjectImport.tenant_id == tenant_id,
+        )
+    )
+    import_ids = list(import_ids_result.scalars().all())
     await session.delete(project)
     await session.flush()
+    if import_ids:
+        from app.services.imports import remove_import_files
+
+        for import_id in import_ids:
+            remove_import_files(tenant_id, import_id)

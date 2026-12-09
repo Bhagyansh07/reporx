@@ -26,13 +26,14 @@ interface GeneratedPlan {
 }
 
 export function RepairPackView({ onNavigate }: { onNavigate: (view: ViewKey) => void }) {
-  const { token, findings, activeRun, guidedFix, loadFindings, openCodeFile, busy } = useWorkspace();
+  const { token, findings, activeRun, loadFindings, openCodeFile, busy } = useWorkspace();
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [applyIsolated, setApplyIsolated] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [plans, setPlans] = useState<GeneratedPlan[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const [edgeNotice, setEdgeNotice] = useState<string | null>(null);
 
   const toggleId = (id: string) => {
     setSelectedIds((prev) => {
@@ -52,14 +53,25 @@ export function RepairPackView({ onNavigate }: { onNavigate: (view: ViewKey) => 
     if (selectedFindings.length === 0) return;
     setGenerating(true);
     setErr(null);
+    setEdgeNotice(null);
     const out: GeneratedPlan[] = [];
     try {
       for (const f of selectedFindings) {
-        const [res, promptOut] = await Promise.all([
-          guidedFix(f.id, { apply: applyIsolated }),
+        const [guidedRes, promptOut] = await Promise.all([
+          token
+            ? api.guidedFix(token, f.id, { apply: applyIsolated }).catch((guidedErr: unknown) => {
+                const msg = guidedErr instanceof Error ? guidedErr.message : '';
+                if (msg.includes('Not available on this deployment')) {
+                  setEdgeNotice(
+                    'Hosted Cloudflare proxy restricts /guided-fix isolation writes; showing server-generated remediation prompts from /fix-prompt.',
+                  );
+                }
+                return null;
+              })
+            : Promise.resolve(null),
           token ? api.fixPrompt(token, f.id).catch(() => null) : Promise.resolve(null),
         ]);
-        if (res || promptOut) {
+        if (guidedRes || promptOut) {
           out.push({
             findingId: f.id,
             rule: f.rule,
@@ -67,7 +79,7 @@ export function RepairPackView({ onNavigate }: { onNavigate: (view: ViewKey) => 
             file: f.file,
             line: f.line,
             plan: {
-              ...(res ?? {}),
+              ...(guidedRes && typeof guidedRes === 'object' ? (guidedRes as Record<string, unknown>) : {}),
               ...(promptOut ? { prompt: promptOut.prompt, target_files: promptOut.target_files } : {}),
             },
           });
@@ -75,7 +87,7 @@ export function RepairPackView({ onNavigate }: { onNavigate: (view: ViewKey) => 
       }
       setPlans(out);
       if (out.length === 0) {
-        setErr('Backend did not return any guided fix plans for the selected findings.');
+        setErr('Backend did not return any remediation prompts or guided fix plans for the selected findings.');
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to generate guided fix plans.');
@@ -210,6 +222,7 @@ export function RepairPackView({ onNavigate }: { onNavigate: (view: ViewKey) => 
                 <span>Apply guided fix in isolated temporary copy (never modifies original import)</span>
               </label>
 
+              {edgeNotice && <p className="text-xs text-[var(--warn)]">{edgeNotice}</p>}
               {err && <p className="inline-error">{err}</p>}
 
               <Button

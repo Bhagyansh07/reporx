@@ -47,6 +47,7 @@ export default function LoginPage() {
       }
       if (hashToken) {
         window.localStorage.setItem('reporx.token', hashToken);
+        window.localStorage.removeItem('reporx.active_project_id');
         if (hashRefresh) window.localStorage.setItem('reporx.refresh_token', hashRefresh);
         window.location.href = SITE.app;
         return;
@@ -99,6 +100,7 @@ export default function LoginPage() {
       const token = data?.access_token;
       if (!token) throw new Error('No access token returned by Supabase.');
       localStorage.setItem('reporx.token', token);
+      localStorage.removeItem('reporx.active_project_id');
       if (data?.refresh_token) {
         localStorage.setItem('reporx.refresh_token', String(data.refresh_token));
       } else {
@@ -164,6 +166,7 @@ export default function LoginPage() {
         throw new Error(data?.error_description || data?.msg || data?.error || 'Password update failed');
       }
       window.localStorage.setItem('reporx.token', recoveryToken);
+      window.localStorage.removeItem('reporx.active_project_id');
       setRecoveryToken(null);
       setNewPassword('');
       setMsg('Password updated. Opening workspace...');

@@ -332,7 +332,7 @@ export default function SecurityView({
       </div>
 
       <Panel title="Guided Fix plan / evidence">
-        <p className="muted small">Guided Fix generates a reviewable diff plan from real imported source. "Apply in isolated copy" applies only to a temporary copy (original import is never mutated), then runs allowlisted tests/rescan when requested and reports evidence.</p>
+        <p className="muted small">Guided Fix generates a reviewable diff plan from real imported source. &quot;Apply in isolated copy&quot; applies only to a temporary copy (original import is never mutated) and performs static rescanning (<code className="mono">tests_ran=false</code>: uploaded repo tests are not executed directly on host). Hosted edge deployments restrict <code className="mono">/guided-fix</code>; use Fix Prompts when hosted.</p>
         {fixPlan ? <pre className="code-block" style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(fixPlan, null, 2)}</pre> : <p className="muted">No guided fix plan generated yet.</p>}
         {fixPlan?.applied && fixPlan?.patched_content && (
           <div style={{marginTop:10}}>
