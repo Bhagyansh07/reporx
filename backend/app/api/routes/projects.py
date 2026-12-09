@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from app.api.deps import DbSession, EditorPrincipal, OwnerPrincipal, ViewerPrincipal
@@ -122,10 +123,25 @@ async def project_intel(
     project_id: UUID,
     session: DbSession,
     principal: ViewerPrincipal,
+    node_kind: Annotated[list[str] | None, Query()] = None,
+    edge_kind: Annotated[list[str] | None, Query()] = None,
+    min_confidence: str | None = None,
+    max_nodes: Annotated[int | None, Query(ge=1, le=5000)] = None,
+    max_edges: Annotated[int | None, Query(ge=1, le=12000)] = None,
 ):
+    """Return intelligence graph. Optional filters return a view; full graph is the default."""
     _require_db(session)
     await get_project(session, tenant_id=principal.tenant_id, project_id=project_id)
-    return await project_intelligence(session, tenant_id=principal.tenant_id, project_id=project_id)
+    return await project_intelligence(
+        session,
+        tenant_id=principal.tenant_id,
+        project_id=project_id,
+        node_kinds=set(node_kind) if node_kind else None,
+        edge_kinds=set(edge_kind) if edge_kind else None,
+        min_confidence=min_confidence,
+        max_nodes=max_nodes,
+        max_edges=max_edges,
+    )
 
 
 @router.post("/projects/{project_id}/ai-review")

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import re
+import time
 from collections import Counter, defaultdict
 from pathlib import PurePosixPath
 from uuid import UUID
@@ -1038,25 +1039,191 @@ def _build_graph(
             )
 
     # dedupe edges
-    seen_e = set()
-    dedup_e = []
+    seen_e: set[tuple] = set()
+    dedup_e: list[dict] = []
+    duplicate_edges_removed = 0
     for e in edges:
         k = (e["from"], e["to"], e["kind"], e.get("line"))
         if k in seen_e:
+            duplicate_edges_removed += 1
             continue
         seen_e.add(k)
         dedup_e.append(e)
 
+    # stable ordering so node/edge identity and pagination are deterministic
+    nodes.sort(
+        key=lambda n: (
+            str(n.get("kind") or ""),
+            str(n.get("file") or ""),
+            str(n.get("label") or ""),
+            str(n.get("id") or ""),
+        )
+    )
+    dedup_e.sort(
+        key=lambda e: (
+            str(e.get("kind") or ""),
+            str(e.get("from") or ""),
+            str(e.get("to") or ""),
+            str(e.get("line") or ""),
+        )
+    )
+
+    node_kinds = dict(Counter(str(n.get("kind") or "unknown") for n in nodes).most_common())
+    edge_kinds = dict(Counter(str(e.get("kind") or "unknown") for e in dedup_e).most_common())
+    node_confidence = dict(
+        Counter(str(n.get("confidence") or "unknown") for n in nodes).most_common()
+    )
+    edge_confidence = dict(
+        Counter(str(e.get("confidence") or "unknown") for e in dedup_e).most_common()
+    )
+    inferred_edges = sum(1 for e in dedup_e if e.get("inferred"))
+    unresolved_edges = sum(
+        1
+        for e in dedup_e
+        if str(e.get("kind") or "").startswith("unresolved")
+        or e.get("kind") == "calls-maybe"
+        or str(e.get("to") or "").startswith("unresolved")
+    )
+    nodes_missing_evidence = [str(n.get("id")) for n in nodes if not n.get("evidence")]
+    edges_missing_evidence = [
+        f"{e.get('from')}->{e.get('to')}:{e.get('kind')}" for e in dedup_e if not e.get("evidence")
+    ]
+
+    # hard safety cap only (real graphs are preserved; cap is reported, never silent)
+    SAFETY_MAX_NODES = 5000
+    SAFETY_MAX_EDGES = 12000
+    capped_nodes = len(nodes) > SAFETY_MAX_NODES
+    capped_edges = len(dedup_e) > SAFETY_MAX_EDGES
+    safe_nodes = nodes[:SAFETY_MAX_NODES]
+    safe_edges = dedup_e[:SAFETY_MAX_EDGES]
+
+    stats = {
+        "total_nodes": len(nodes),
+        "total_edges": len(dedup_e),
+        "returned_nodes": len(safe_nodes),
+        "returned_edges": len(safe_edges),
+        "duplicate_edges_removed": duplicate_edges_removed,
+        "inferred_edges": inferred_edges,
+        "unresolved_edges": unresolved_edges,
+        "node_kinds": node_kinds,
+        "edge_kinds": edge_kinds,
+        "node_confidence": node_confidence,
+        "edge_confidence": edge_confidence,
+        "evidence_coverage": {
+            "nodes_missing_evidence": len(nodes_missing_evidence),
+            "edges_missing_evidence": len(edges_missing_evidence),
+            "node_evidence_pct": round(
+                ((len(nodes) - len(nodes_missing_evidence)) / len(nodes) * 100), 2
+            )
+            if nodes
+            else 100.0,
+            "edge_evidence_pct": round(
+                ((len(dedup_e) - len(edges_missing_evidence)) / len(dedup_e) * 100), 2
+            )
+            if dedup_e
+            else 100.0,
+        },
+        "safety_cap": {
+            "max_nodes": SAFETY_MAX_NODES,
+            "max_edges": SAFETY_MAX_EDGES,
+            "nodes_capped": capped_nodes,
+            "edges_capped": capped_edges,
+        },
+    }
+
     return {
-        "nodes": nodes[:600],
-        "edges": dedup_e[:1400],
+        "nodes": safe_nodes,
+        "edges": safe_edges,
         "mode": "static-ast+heuristic",
         "simulated": False,
-        "note": "Static graph from imported source (Python AST + JS/TS heuristics + API-call matching). Edges include evidence/confidence; unresolved/dynamic/runtime-only flows may be missing or marked inferred.",
+        "note": "Static graph from imported source (Python AST + JS/TS heuristics + API-call matching). Edges include evidence/confidence; unresolved/dynamic/runtime-only flows may be missing or marked inferred. Node IDs are deterministic for the same source snapshot.",
+        "stats": stats,
     }
 
 
-async def project_intelligence(session: AsyncSession, *, tenant_id: UUID, project_id: UUID) -> dict:
+def _graph_view(
+    graph: dict,
+    *,
+    node_kinds: set[str] | None = None,
+    edge_kinds: set[str] | None = None,
+    min_confidence: str | None = None,
+    max_nodes: int | None = None,
+    max_edges: int | None = None,
+) -> dict:
+    """Return a deterministic filtered view of a graph without mutating source evidence.
+
+    The full graph remains available when no filters are passed (except the safety cap
+    already reported in graph.stats). Filters are for large-graph browser views.
+    """
+    conf_rank = {"high": 3, "medium": 2, "low": 1, "unknown": 0}
+    min_rank = conf_rank.get((min_confidence or "").lower(), 0)
+    nodes = list(graph.get("nodes") or [])
+    edges = list(graph.get("edges") or [])
+
+    if node_kinds:
+        nodes = [n for n in nodes if str(n.get("kind") or "") in node_kinds]
+    if min_rank:
+        nodes = [
+            n
+            for n in nodes
+            if conf_rank.get(str(n.get("confidence") or "unknown").lower(), 0) >= min_rank
+        ]
+    node_ids = {str(n.get("id")) for n in nodes}
+
+    if edge_kinds:
+        edges = [e for e in edges if str(e.get("kind") or "") in edge_kinds]
+    if min_rank:
+        edges = [
+            e
+            for e in edges
+            if conf_rank.get(str(e.get("confidence") or "unknown").lower(), 0) >= min_rank
+        ]
+    # keep edge endpoints consistent with node view
+    edges = [e for e in edges if str(e.get("from")) in node_ids and str(e.get("to")) in node_ids]
+
+    total_nodes, total_edges = len(nodes), len(edges)
+    if max_nodes is not None:
+        nodes = nodes[: max(0, max_nodes)]
+        node_ids = {str(n.get("id")) for n in nodes}
+        edges = [
+            e for e in edges if str(e.get("from")) in node_ids and str(e.get("to")) in node_ids
+        ]
+    if max_edges is not None:
+        edges = edges[: max(0, max_edges)]
+
+    return {
+        **graph,
+        "nodes": nodes,
+        "edges": edges,
+        "view": {
+            "filters": {
+                "node_kinds": sorted(node_kinds) if node_kinds else None,
+                "edge_kinds": sorted(edge_kinds) if edge_kinds else None,
+                "min_confidence": min_confidence or None,
+                "max_nodes": max_nodes,
+                "max_edges": max_edges,
+            },
+            "total_nodes_before_view": total_nodes,
+            "total_edges_before_view": total_edges,
+            "returned_nodes": len(nodes),
+            "returned_edges": len(edges),
+            "truncated": len(nodes) < total_nodes or len(edges) < total_edges,
+        },
+    }
+
+
+async def project_intelligence(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    project_id: UUID,
+    node_kinds: set[str] | None = None,
+    edge_kinds: set[str] | None = None,
+    min_confidence: str | None = None,
+    max_nodes: int | None = None,
+    max_edges: int | None = None,
+) -> dict:
+    started = time.perf_counter()
     record = await session.scalar(
         select(ProjectImport)
         .where(
@@ -1087,8 +1254,28 @@ async def project_intelligence(session: AsyncSession, *, tenant_id: UUID, projec
                 "mode": "none",
                 "simulated": False,
                 "note": "No import found.",
+                "stats": {
+                    "total_nodes": 0,
+                    "total_edges": 0,
+                    "returned_nodes": 0,
+                    "returned_edges": 0,
+                },
+                "view": {
+                    "filters": {},
+                    "total_nodes_before_view": 0,
+                    "total_edges_before_view": 0,
+                    "returned_nodes": 0,
+                    "returned_edges": 0,
+                    "truncated": False,
+                },
             },
             "limitations": ["No import found. Upload a ZIP or import a GitHub repo first."],
+            "index_meta": {
+                "mode": "none",
+                "persisted": False,
+                "source": "none",
+                "generation_ms": round((time.perf_counter() - started) * 1000, 2),
+            },
         }
 
     files_meta = list((record.meta or {}).get("files", []) or [])
@@ -1185,6 +1372,28 @@ async def project_intelligence(session: AsyncSession, *, tenant_id: UUID, projec
     call_edges = [
         e for e in (graph.get("edges") or []) if e.get("kind") in ("calls", "calls-maybe")
     ]
+    generation_ms = round((time.perf_counter() - started) * 1000, 2)
+    graph_full = graph
+    graph = _graph_view(
+        graph_full,
+        node_kinds=node_kinds,
+        edge_kinds=edge_kinds,
+        min_confidence=min_confidence,
+        max_nodes=max_nodes,
+        max_edges=max_edges,
+    )
+    limitations = list(limitations)
+    stats = graph.get("stats") or {}
+    if stats.get("safety_cap", {}).get("nodes_capped") or stats.get("safety_cap", {}).get(
+        "edges_capped"
+    ):
+        limitations.append(
+            "Graph hit a safety cap; full counts are reported in graph.stats and the cap can be raised after investigation."
+        )
+    if graph.get("view", {}).get("truncated"):
+        limitations.append(
+            "Graph view is filtered/truncated by request parameters; omit filters to get the full graph."
+        )
     result = {
         "project_id": str(project_id),
         "import_id": str(record.id),
@@ -1214,6 +1423,12 @@ async def project_intelligence(session: AsyncSession, *, tenant_id: UUID, projec
             "symbols_indexed": len(symbols),
             "imports_indexed": len(imports),
             "calls_indexed": len(calls),
+            "api_calls_indexed": len(api_calls),
+            "routes_indexed": len(routes),
+            "models_indexed": len(models),
+            "graph_nodes": len(graph_full.get("nodes") or []),
+            "graph_edges": len(graph_full.get("edges") or []),
+            "generation_ms": generation_ms,
         },
     }
     # persist lightweight index metadata for drilldown/history (no fake scan results)
@@ -1230,9 +1445,10 @@ async def project_intelligence(session: AsyncSession, *, tenant_id: UUID, projec
             "api_calls": len(api_calls),
             "routes": len(routes),
             "models": len(models),
-            "graph_nodes": len(graph.get("nodes") or []),
-            "graph_edges": len(graph.get("edges") or []),
-            "mode": graph.get("mode"),
+            "graph_nodes": len(graph_full.get("nodes") or []),
+            "graph_edges": len(graph_full.get("edges") or []),
+            "mode": graph_full.get("mode"),
+            "generation_ms": generation_ms,
         }
         record.meta = meta
         await session.flush()

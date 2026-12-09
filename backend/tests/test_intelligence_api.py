@@ -255,3 +255,83 @@ def test_quarantined_import_still_indexes_with_honest_flag() -> None:
         os.environ["DATABASE_URL"] = ""
         clear_settings_cache()
         reset_database_state()
+
+
+@pytest.mark.skipif(not TEST_DB, reason="needs REPORX_TEST_DATABASE_URL")
+def test_intelligence_graph_stats_are_deterministic_and_filterable() -> None:
+    """Graph exposes real stats and an optional filtered view without hiding evidence."""
+    _configure_db()
+    try:
+        with TestClient(create_app()) as client:
+            headers = _auth(client, f"graphstats-{uuid.uuid4().hex[:8]}@example.test")
+            pid = _new_project(client, headers, "Graph Stats Demo")
+            z = _zip(
+                {
+                    "main.py": (
+                        "from fastapi import FastAPI\n"
+                        "from models import User\n"
+                        "app = FastAPI()\n"
+                        "@app.get('/health')\n"
+                        "def health():\n"
+                        "    return {'ok': True}\n"
+                    ),
+                    "models.py": "class User:\n    name = 'x'\n",
+                    "web.tsx": "export function Page(){ fetch('/api/health'); return null }\n",
+                    "package.json": '{"dependencies":{"react":"18.2.0"}}',
+                }
+            )
+            imp = client.post(
+                f"/api/projects/{pid}/imports/upload",
+                headers=headers,
+                files={"file": ("repo.zip", z, "application/zip")},
+            )
+            assert imp.status_code == 201, imp.text
+
+            a = client.get(f"/api/projects/{pid}/intelligence", headers=headers)
+            b = client.get(f"/api/projects/{pid}/intelligence", headers=headers)
+            assert a.status_code == 200, a.text
+            assert b.status_code == 200, b.text
+            ga = a.json()["graph"]
+            gb = b.json()["graph"]
+
+            # Deterministic IDs/order for the same snapshot.
+            assert [n["id"] for n in ga["nodes"]] == [n["id"] for n in gb["nodes"]]
+            assert [(e["from"], e["to"], e["kind"], e.get("line")) for e in ga["edges"]] == [
+                (e["from"], e["to"], e["kind"], e.get("line")) for e in gb["edges"]
+            ]
+
+            stats = ga["stats"]
+            assert stats["total_nodes"] == len(ga["nodes"])
+            assert stats["total_edges"] == len(ga["edges"])
+            assert stats["duplicate_edges_removed"] >= 0
+            assert stats["evidence_coverage"]["nodes_missing_evidence"] == 0
+            assert stats["evidence_coverage"]["edges_missing_evidence"] == 0
+            assert "node_kinds" in stats and stats["node_kinds"]
+            assert "edge_kinds" in stats and stats["edge_kinds"]
+            assert "unresolved_edges" in stats
+            assert "inferred_edges" in stats
+            assert a.json()["index_meta"]["generation_ms"] >= 0
+
+            # A filtered view is smaller/targeted but does not mutate the default.
+            filtered = client.get(
+                f"/api/projects/{pid}/intelligence",
+                headers=headers,
+                params={"node_kind": ["route", "file"], "max_nodes": 1},
+            )
+            assert filtered.status_code == 200, filtered.text
+            gf = filtered.json()["graph"]
+            assert gf["view"]["total_nodes_before_view"] >= 2
+            assert gf["view"]["truncated"] is True
+            assert gf["view"]["returned_nodes"] == 1
+            kinds = {n["kind"] for n in gf["nodes"]}
+            assert kinds
+            assert kinds.issubset({"route", "file"})
+            # default still returns full graph
+            full_again = client.get(f"/api/projects/{pid}/intelligence", headers=headers).json()[
+                "graph"
+            ]
+            assert len(full_again["nodes"]) == stats["total_nodes"]
+    finally:
+        os.environ["DATABASE_URL"] = ""
+        clear_settings_cache()
+        reset_database_state()
