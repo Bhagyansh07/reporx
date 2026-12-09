@@ -5,23 +5,24 @@
 :root,
 [data-surface='editorial'] {
   color-scheme: light;
-  --bg-page: #f5f4ee;
-  --surface-main: #ffffff;
-  --surface-elevated: #ffffff;
-  --surface-secondary: #ecede6;
-  --surface-subtle: #efefe9;
+  --bg-page: var(--atlas-paper);
+  --surface-main: #faf8f1;
+  --surface-elevated: #faf8f1;
+  --surface-secondary: #e6e6dc;
+  --surface-subtle: #ebe9e0;
   --surface-overlay: rgba(255, 255, 255, 0.92);
-  --surface-input: #ffffff;
-  --text-primary: #171a16;
-  --text-secondary: #62685e;
-  --text-muted: #878d82;
-  --border: #e0e2d9;
-  --border-strong: #c9ccc0;
-  --accent: #b6d957;
-  --accent-hover: #a5c84b;
-  --accent-text: #202819;
-  --accent-soft: rgba(182, 217, 87, 0.22);
-  --accent-border: rgba(132, 166, 39, 0.45);
+  --surface-input: #faf8f1;
+  --text-primary: var(--atlas-ink);
+  --text-secondary: #49554f;
+  --text-muted: #58635c;
+  --border: #cbc9bf;
+  --border-strong: #a3a79a;
+  --accent: var(--atlas-oxide);
+  --focus-ring: var(--atlas-oxide-text);
+  --accent-hover: #f17e60;
+  --accent-text: #1a110d;
+  --accent-soft: rgba(225, 91, 57, 0.17);
+  --accent-border: rgba(155, 53, 31, 0.55);
   --good: #3c7a52;
   --good-soft: rgba(60, 122, 82, 0.10);
   --warn: #9f6d1b;
@@ -38,7 +39,7 @@
   --cat-data: #6b6a82;
   --cat-external: #447672;
 
-  --code-bg: #141712;
+  --code-bg: #101816;
   --code-fg: #eef0e7;
   --code-border: rgba(230, 237, 218, 0.12);
   --shadow-sm: 0 1px 2px rgba(23, 26, 22, 0.05);
@@ -46,10 +47,10 @@
   --shadow-overlay: 0 18px 42px rgba(23, 26, 22, 0.14), 0 2px 6px rgba(23, 26, 22, 0.06);
   --grid-dot: rgba(23, 26, 22, 0.11);
 
-  --radius-control: 6px;
-  --radius-input: 8px;
-  --radius-panel: 10px;
-  --radius-stage: 14px;
+  --radius-control: 3px;
+  --radius-input: 3px;
+  --radius-panel: 4px;
+  --radius-stage: 4px;
 
   --sans: var(--font-sans), 'Geist', system-ui, -apple-system, sans-serif;
   --mono: var(--font-mono), 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
@@ -57,30 +58,31 @@
 
 [data-surface='workspace'] {
   color-scheme: dark;
-  --bg-page: #10130f;
-  --surface-main: #171b15;
-  --surface-elevated: #1e241b;
-  --surface-secondary: #252c21;
-  --surface-subtle: #1a1f18;
-  --surface-overlay: rgba(30, 36, 27, 0.94);
-  --surface-input: #141812;
-  --text-primary: #f1f2e9;
-  --text-secondary: #a5ab9b;
-  --text-muted: #7b8374;
+  --bg-page: var(--atlas-ink);
+  --surface-main: #17221e;
+  --surface-elevated: #20302a;
+  --surface-secondary: #293b34;
+  --surface-subtle: #1b2823;
+  --surface-overlay: #1b2823;
+  --surface-input: #101a16;
+  --text-primary: var(--atlas-paper);
+  --text-secondary: #b7c5ba;
+  --text-muted: #9aada2;
   --border: rgba(230, 237, 218, 0.10);
   --border-strong: rgba(230, 237, 218, 0.17);
-  --accent: #c6e96a;
-  --accent-hover: #d3f481;
-  --accent-text: #141911;
-  --accent-soft: rgba(198, 233, 106, 0.12);
-  --accent-border: rgba(198, 233, 106, 0.34);
+  --accent: #f1886d;
+  --focus-ring: var(--accent);
+  --accent-hover: #ffa089;
+  --accent-text: #1a110d;
+  --accent-soft: rgba(225, 91, 57, 0.15);
+  --accent-border: rgba(241, 136, 109, 0.52);
   --good: #8db79a;
   --good-soft: rgba(141, 183, 154, 0.13);
   --warn: #d7a95f;
   --warn-soft: rgba(215, 169, 95, 0.13);
-  --bad: #d77f74;
+  --bad: #ffa3ae;
   --bad-soft: rgba(215, 127, 116, 0.13);
-  --info: #a5ab9b;
+  --info: #b7c5ba;
   --info-soft: rgba(165, 171, 155, 0.12);
 
   /* Architecture category tones (low-saturation, dark-tuned) */
@@ -90,8 +92,8 @@
   --cat-data: #a6a5bd;
   --cat-external: #78aba7;
 
-  --code-bg: #0c0e0b;
-  --code-fg: #f1f2e9;
+  --code-bg: #0d1512;
+  --code-fg: #f0eee7;
   --code-border: rgba(230, 237, 218, 0.10);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
   --shadow-panel: 0 4px 18px rgba(0, 0, 0, 0.28);
@@ -106,6 +108,7 @@
 }
 
 html {
+  overflow-x: clip;
   scroll-behavior: smooth;
   min-height: 100%;
 }
@@ -121,7 +124,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 code,
@@ -136,7 +139,7 @@ pre,
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -978,7 +981,7 @@ pre,
   color: var(--text-muted);
 }
 
-/* React Flow graphite integration */
+/* React Flow integration */
 .reporx-flow .react-flow__pane {
   cursor: grab;
 }
@@ -1009,16 +1012,6 @@ pre,
 }
 .reporx-flow .react-flow__attribution {
   display: none;
-}
-
-@keyframes edge-flow {
-  to {
-    stroke-dashoffset: -24;
-  }
-}
-.edge-animated-flow {
-  stroke-dasharray: 6 6;
-  animation: edge-flow 1.2s linear infinite;
 }
 
 /* Editorial dot-grid stage */

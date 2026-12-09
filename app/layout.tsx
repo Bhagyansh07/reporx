@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
 import './globals.css';
+import './atlas.css';
+import './atlas-workspace.css';
 
 // Self-hosted so `next build` never depends on fonts.googleapis.com (CI was
 // failing on transient Google Fonts outages). One variable file per family.
@@ -29,7 +31,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport = {
-  themeColor: '#F5F4EE',
+  themeColor: '#F0EEE7',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
