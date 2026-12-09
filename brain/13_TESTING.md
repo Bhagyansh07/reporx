@@ -66,3 +66,28 @@ Matrix: owner / editor / viewer × allow / deny for the 7 RBAC rows in `10_SECUR
 ## 8. Test data
 
 Synthetic only. Fixtures: `clean_zip`, `malicious_readme`, `vulnerable_app`, `secret_leak`, `typosquat_package`, `large_repo`. Never a real user repo.
+
+## 9. Local UI smoke gate (import -> map -> explorer -> AI)
+
+`scripts/smoke_ui_import_map.py` drives a real Chromium through the P0 demo flow.
+It is a local gate, not a CI job: it needs live services and a real public
+GitHub import, which would make every PR depend on the network and a database.
+
+Prereqs:
+- Postgres migrated through the latest Alembic revision and API on `127.0.0.1:8001`
+  (Windows: selector event loop; Proactor breaks psycopg async).
+- Next dev on `localhost:3000` started with `NEXT_PUBLIC_API_URL=http://127.0.0.1:8001`
+  and backend `CORS_ORIGINS` including the UI origin.
+- Playwright Chromium installed (or set `REPORX_CHROME_PATH`).
+
+Run:
+- `npm run smoke:ui` (or `python scripts/smoke_ui_import_map.py`).
+- Env: `REPORX_UI_BASE` and `REPORX_SMOKE_REPO`; optional `REPORX_CHROME_PATH`.
+
+Asserts: demo sign-in, real GitHub import, progress to a non-empty System Map,
+node inspector -> "Open in Code Explorer", honest AI fallback label, and that the
+selected project survives a reload. A quarantined ZIP variant additionally
+asserts the quarantine banner/advisory renders, the toast survives map open, the
+graph still renders, and the raw secret never appears in the DOM.
+
+Do not treat a skipped smoke as a pass: record the node/edge counts and result.
