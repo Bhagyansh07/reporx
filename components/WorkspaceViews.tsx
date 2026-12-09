@@ -40,7 +40,7 @@ export function OverviewView() {
     </div>
     <Panel title="Latest scan evidence">
       {w.scan ? <div className="muted small">
-        <div>Status: <Badge tone={w.scan.status==='passed'?'good':w.scan.status==='blocked'?'bad':'warn'}>{w.scan.status}</Badge> ? simulated: {String(w.scan.simulated ?? false)}</div>
+        <div>Status: <Badge tone={w.scan.status==='passed'?'good':w.scan.status==='blocked'?'bad':'warn'}>{w.scan.status}</Badge> · simulated: {String(w.scan.simulated ?? false)}</div>
         <div>Findings: C {w.scan.critical} / H {w.scan.high} / M {w.scan.medium} / L {w.scan.low}</div>
         <div>Scanners: {(w.scan.scanners||[]).map((s:any)=>`${s.name}:${s.status}${s.real===false?'(not-run)':''}`).join(', ') || 'none'}</div>
         <div className="muted" style={{marginTop:6}}>Evidence: {w.scan.message || w.scan.warning || 'See scanner statuses for real execution details.'}</div>
@@ -93,7 +93,7 @@ export function ArchitectureView() {
           <div className="graph-list">
             {nodes.slice(0,120).map((n:any)=> <button key={n.id} className="graph-node" style={{textAlign:'left', cursor:'pointer', width:'100%'}} onClick={()=>{ setSelected(n); setFileContent(null); if(n.file||n.path) void loadFile(n.file||n.path); }}>
               <span className="mono">{String(n.kind||'node')}</span> · {n.label}
-              <div className="muted small">{n.file||n.path||''}{n.line?`:${n.line}`:''}{n.framework?` · ${n.framework}`:''}{n.inferred?' ? inferred':''}</div>
+              <div className="muted small">{n.file||n.path||''}{n.line?`:${n.line}`:''}{n.framework?` · ${n.framework}`:''}{n.inferred?' · inferred':''}</div>
             </button>)}
             {nodes.length===0 && <div className="muted small">No nodes match the filter.</div>}
           </div>
@@ -108,7 +108,7 @@ export function ArchitectureView() {
           {fileContent?.content && <pre className="code-block" style={{marginTop:10, maxHeight:260}}>{String(fileContent.content).split('\n').slice(Math.max(0,(selected?.line||1)-20), (selected?.line||1)+40).join('\n')}</pre>}
           {fileContent?.error && <p className="muted" style={{marginTop:8}}>{fileContent.error}</p>}
           <div style={{marginTop:10}}><strong className="muted small">Relationships</strong>
-            <ul className="list">{edges.filter((e:any)=>selected && (e.from===selected.id || e.to===selected.id)).slice(0,40).map((e:any,i:number)=><li key={i}><span className="mono">{e.from}</span> ? <span className="mono">{e.to}</span> <span className="muted">({e.kind}{e.inferred?' ? inferred':''})</span></li>)}</ul>
+            <ul className="list">{edges.filter((e:any)=>selected && (e.from===selected.id || e.to===selected.id)).slice(0,40).map((e:any,i:number)=><li key={i}><span className="mono">{e.from}</span> → <span className="mono">{e.to}</span> <span className="muted">({e.kind}{e.inferred?' · inferred':''})</span></li>)}</ul>
           </div>
         </Panel>
       </div>
@@ -147,7 +147,7 @@ export function HistoryView() {
         <ul className="list">{(w.runs||[]).slice(0,20).map((r:any)=><li key={r.id}><span className="mono">{String(r.id).slice(0,8)}</span> · <Badge tone={r.status==='passed'?'good':r.status==='blocked'?'bad':'warn'}>{r.status}</Badge> <span className="muted">{formatDate(r.started_at)}</span></li>)}{(!w.runs||w.runs.length===0)&&<li className="muted">No runs yet.</li>}</ul>
       </Panel>
       <Panel title="Scan history (active run)">
-        <ul className="list">{scans.map((s:any)=><li key={s.id}><span className="mono">{String(s.id).slice(0,8)}</span> ? {s.scope} · <StatusDot tone={s.status==='passed'?'good':s.status==='blocked'?'bad':'warn'} /> {s.status} ? {s.critical}C/{s.high}H/{s.medium}M/{s.low}L ? {formatDate(s.created_at)}</li>)}{scans.length===0&&<li className="muted">No scans yet. Run a scan from Security &amp; Quality.</li>}</ul>
+        <ul className="list">{scans.map((s:any)=><li key={s.id}><span className="mono">{String(s.id).slice(0,8)}</span> · {s.scope} · <StatusDot tone={s.status==='passed'?'good':s.status==='blocked'?'bad':'warn'} /> {s.status} · {s.critical}C/{s.high}H/{s.medium}M/{s.low}L · {formatDate(s.created_at)}</li>)}{scans.length===0&&<li className="muted">No scans yet. Run a scan from Security &amp; Quality.</li>}</ul>
       </Panel>
     </div>
     <Panel title="Baseline comparison (latest two scans)">

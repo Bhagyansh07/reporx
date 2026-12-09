@@ -61,12 +61,23 @@ export function SystemNode({ data, selected }: NodeProps<Node<SystemNodePayload>
         </span>
 
         <div className="flex items-center gap-1">
+          {typeof data.playbackStepNumber === 'number' && (
+            <span
+              className={`rounded-[4px] px-1.5 py-0.5 font-mono text-[9px] font-semibold ${
+                isActive
+                  ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                  : 'bg-[var(--good-soft)] text-[var(--good)]'
+              }`}
+            >
+              #{data.playbackStepNumber}
+            </span>
+          )}
           {isActive && (
             <span className="rounded-[4px] bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-[var(--accent)]">
               Active
             </span>
           )}
-          {isVisited && (
+          {isVisited && !typeof data.playbackStepNumber && (
             <CheckCircle2 className="h-3 w-3 text-[var(--good)]" aria-label="Visited step" />
           )}
           {data.findingsCount > 0 && (

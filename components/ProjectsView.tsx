@@ -220,6 +220,26 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
         ) : null}
       </section>
 
+      <nav aria-label="Workspace workflow guide" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {[
+          { n: '01', label: 'Import Repo', view: 'projects' as ViewKey, ready: true },
+          { n: '02', label: 'System Map', view: 'architecture' as ViewKey, ready: Boolean(intelligence?.graph?.nodes?.length) },
+          { n: '03', label: 'Code Explorer', view: 'code_explorer' as ViewKey, ready: imports.length > 0 },
+          { n: '04', label: 'AI Insights', view: 'ai_review' as ViewKey, ready: Boolean(activeProjectId) },
+          { n: '05', label: 'Security & Report', view: 'security' as ViewKey, ready: Boolean(activeProjectId) },
+        ].map((step) => (
+          <button
+            key={step.n}
+            type="button"
+            onClick={() => onNavigate(step.view)}
+            className="flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-main)] px-3 py-2 text-left text-xs transition hover:border-[var(--accent-border)] hover:bg-[var(--surface-elevated)]"
+          >
+            <span className="font-mono text-[10.5px] font-semibold text-[var(--accent)]">{step.n}</span>
+            <span className="truncate font-medium text-[var(--text-primary)]">{step.label}</span>
+          </button>
+        ))}
+      </nav>
+
       <div className="atlas-intake-columns">
         <section className="atlas-import-methods" aria-label="Repository source">
           <div className="atlas-import-switch" role="group" aria-label="Import method">

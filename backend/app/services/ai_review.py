@@ -805,6 +805,26 @@ async def ai_review(
         if result is not None and not result.simulated:
             answer = _validated_answer(result.text, citations)
             if answer is None:
+                # One strict formatting retry if a live model answered with slightly off headings/citations.
+                try:
+                    retry_result = await complete(
+                        session,
+                        tenant_id=tenant_id,
+                        prompt=_review_prompt(question, snippets, citations),
+                        system=(
+                            _REVIEW_SYSTEM
+                            + " Strictly start line 1 with '## Direct answer' and include only exact backticked citations from citation_targets."
+                        ),
+                        max_tokens=360,
+                        temperature=0.0,
+                        provider_mode=mode,
+                    )
+                    if retry_result is not None and not retry_result.simulated:
+                        result = retry_result
+                        answer = _validated_answer(retry_result.text, citations)
+                except Exception:
+                    llm_error = "The live model retry request failed."
+            if answer is None and llm_error is None:
                 llm_error = "The model response did not pass citation and format validation."
         elif result is not None:
             llm_error = result.note or "A live model was unavailable."
@@ -871,25 +891,36 @@ def _review_prompt(question: str, snippets: list[dict], citations: list[dict]) -
     )
 
 
+_OUTER_FENCE_RE = re.compile(r"^```(?:markdown|md)?[ \t]*\n([\s\S]*?)\n```$")
+_INNER_FENCE_RE = re.compile(r"(?m)^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*\n?")
+
+
 def _validated_answer(answer: str, citations: list[dict]) -> str | None:
     """Accept only structured answers with citations to the evidence actually sent."""
     raw = redact((answer or "").strip()).replace("\r\n", "\n")
-    if not citations or not raw.startswith(_REVIEW_HEADINGS[0] + "\n") or "```" in raw:
+    outer_match = _OUTER_FENCE_RE.match(raw)
+    if outer_match:
+        raw = outer_match.group(1).strip()
+    if not citations or not raw.startswith(_REVIEW_HEADINGS[0] + "\n"):
         return None
-    headings = list(_HEADING_RE.finditer(raw))
-    if tuple(match.group() for match in headings) != _REVIEW_HEADINGS:
-        return None
+    # Strip fenced code sub-blocks (while still checking raw citations) so small models aren't penalized for quoting a snippet.
     targets = {(cite["file"], str(cite["line"])) for cite in citations}
     cited_pairs = set(_CITATION_RE.findall(raw))
     if not cited_pairs or not cited_pairs <= targets:
+        return None
+    cleaned = _INNER_FENCE_RE.sub("", raw).strip()
+    if "```" in cleaned:
+        return None
+    headings = list(_HEADING_RE.finditer(cleaned))
+    if tuple(match.group() for match in headings) != _REVIEW_HEADINGS:
         return None
 
     normalized_sections: list[str] = []
     evidence_citations = 0
     for index, heading in enumerate(headings):
-        end = headings[index + 1].start() if index + 1 < len(headings) else len(raw)
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(cleaned)
         section_lines = [
-            line.strip() for line in raw[heading.end() : end].splitlines() if line.strip()
+            line.strip() for line in cleaned[heading.end() : end].splitlines() if line.strip()
         ]
         if not 1 <= len(section_lines) <= 5:
             return None

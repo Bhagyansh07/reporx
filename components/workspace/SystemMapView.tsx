@@ -237,19 +237,44 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
   const entryCandidates = useMemo(() => {
     if (layoutNodes.length === 0) return [] as Node<SystemNodePayload>[];
     const inDegree = new Map<string, number>();
-    const outDegree = new Map<string, number>();
+    const outAdj = new Map<string, string[]>();
     for (const node of layoutNodes) {
       inDegree.set(node.id, 0);
-      outDegree.set(node.id, 0);
+      outAdj.set(node.id, []);
     }
     for (const edge of layoutEdges) {
-      outDegree.set(edge.source, (outDegree.get(edge.source) ?? 0) + 1);
+      outAdj.get(edge.source)?.push(edge.target);
       inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
     }
+    const reachDepth = (startId: string): number => {
+      const seen = new Set<string>([startId]);
+      let frontier = [startId];
+      let hops = 0;
+      while (frontier.length > 0 && hops < 12) {
+        const next: string[] = [];
+        for (const id of frontier) {
+          for (const target of outAdj.get(id) ?? []) {
+            if (!seen.has(target)) {
+              seen.add(target);
+              next.push(target);
+            }
+          }
+        }
+        if (next.length === 0) break;
+        hops += 1;
+        frontier = next;
+      }
+      return hops;
+    };
+    const score = (node: Node<SystemNodePayload>): number => {
+      const depth = reachDepth(node.id);
+      const isRoot = (inDegree.get(node.id) ?? 0) === 0 ? 1 : 0;
+      const tierBonus = node.data.layer === 'frontend' || node.data.layer === 'api' ? 0.5 : 0;
+      return depth * 3 + isRoot + tierBonus;
+    };
     return [...layoutNodes].sort((a, b) => {
-      const aScore = (inDegree.get(a.id) === 0 ? 0 : 2) + (a.data.layer === 'frontend' || a.data.layer === 'api' ? 0 : 1) - ((outDegree.get(a.id) ?? 0) > 0 ? 0.5 : 0);
-      const bScore = (inDegree.get(b.id) === 0 ? 0 : 2) + (b.data.layer === 'frontend' || b.data.layer === 'api' ? 0 : 1) - ((outDegree.get(b.id) ?? 0) > 0 ? 0.5 : 0);
-      if (aScore !== bScore) return aScore - bScore;
+      const diff = score(b) - score(a);
+      if (diff !== 0) return diff;
       return a.data.raw.label.localeCompare(b.data.raw.label);
     });
   }, [layoutEdges, layoutNodes]);
@@ -336,6 +361,10 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
 
   const { nodes, edges } = useMemo(() => {
     if (walkthroughOpen && walkthroughSteps.length > 0 && currentStep) {
+      const stepIndexByNode = new Map<string, number>();
+      walkthroughSteps.slice(0, safeStepIdx + 1).forEach((s, idx) => {
+        stepIndexByNode.set(s.nodeId, idx + 1);
+      });
       const visitedNodes = new Set(walkthroughSteps.slice(0, safeStepIdx).map((s) => s.nodeId));
       const visitedEdges = new Set(
         walkthroughSteps
@@ -344,21 +373,26 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
           .filter((id): id is string => Boolean(id)),
       );
       const activeEdgeId = currentStep.incomingEdgeId;
+      const nextStep = walkthroughSteps[safeStepIdx + 1];
+      const nextEdgeId = nextStep?.incomingEdgeId ?? null;
+      const outgoingSet = new Set(currentStep.outgoingEdges.map((e) => e.id));
       const wEdges = layoutEdges.map((edge) => {
         if (!edge.data) return edge;
         const isCurrent = edge.id === activeEdgeId;
+        const isNext = edge.id === nextEdgeId || (!nextEdgeId && outgoingSet.has(edge.id));
         const isPast = visitedEdges.has(edge.id);
         return {
           ...edge,
-          markerEnd: (isCurrent || isPast) && typeof edge.markerEnd === 'object'
-            ? { ...edge.markerEnd, color: isCurrent ? 'var(--accent)' : 'var(--good)' }
+          markerEnd: (isCurrent || isPast || isNext) && typeof edge.markerEnd === 'object'
+            ? { ...edge.markerEnd, color: isCurrent ? 'var(--accent)' : isNext ? 'var(--info)' : 'var(--good)' }
             : edge.markerEnd,
           data: {
             ...edge.data,
             playbackActive: isCurrent,
+            playbackOutgoing: isNext,
             playbackVisited: isPast,
-            pulse: !reducedMotion && isCurrent,
-            dimmed: !isCurrent && !isPast,
+            pulse: !reducedMotion && (isCurrent || isNext),
+            dimmed: !isCurrent && !isPast && !isNext,
           },
         };
       });
@@ -369,13 +403,15 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
             : visitedNodes.has(node.id)
               ? 'visited'
               : 'pending';
+        const isImmediateTarget = currentStep.outgoingEdges.some((e) => e.target === node.id);
         return {
           ...node,
           data: {
             ...node.data,
             playbackState,
+            playbackStepNumber: stepIndexByNode.get(node.id),
             highlighted: node.id === currentStep.nodeId,
-            dimmed: playbackState === 'pending',
+            dimmed: playbackState === 'pending' && !isImmediateTarget,
           },
         };
       });
@@ -881,6 +917,42 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
                       <span>Stop</span>
                     </button>
                   </div>
+                </div>
+
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--text-secondary)]">
+                  <span>
+                    {currentStep.incomingEdgeId ? (
+                      <>
+                        Arrived via{' '}
+                        <code className="font-mono text-[var(--accent)]">
+                          {layoutEdges.find((e) => e.id === currentStep.incomingEdgeId)?.data?.kind ?? 'link'}
+                        </code>{' '}
+                        from{' '}
+                        <strong className="text-[var(--text-primary)]">
+                          {rawById.get(walkthroughSteps[safeStepIdx - 1]?.nodeId ?? '')?.label ?? 'previous'}
+                        </strong>
+                      </>
+                    ) : (
+                      <>
+                        Starting at{' '}
+                        <strong className="text-[var(--text-primary)]">
+                          {rawById.get(currentStep.nodeId)?.label ?? currentStep.nodeId}
+                        </strong>{' '}
+                        ({rawById.get(currentStep.nodeId)?.kind ?? 'module'})
+                      </>
+                    )}
+                    {walkthroughSteps[safeStepIdx + 1] && (
+                      <>
+                        {' → next '}
+                        <code className="font-mono text-[var(--info)]">
+                          {layoutEdges.find((e) => e.id === walkthroughSteps[safeStepIdx + 1].incomingEdgeId)?.data?.kind ?? 'flows-to'}
+                        </code>{' '}
+                        <strong className="text-[var(--text-primary)]">
+                          {rawById.get(walkthroughSteps[safeStepIdx + 1].nodeId)?.label ?? ''}
+                        </strong>
+                      </>
+                    )}
+                  </span>
                 </div>
 
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2 text-[11px]">

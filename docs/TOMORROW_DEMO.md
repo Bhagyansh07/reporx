@@ -4,7 +4,7 @@
 - **Public Frontend (HTTPS):** `https://reporx.pages.dev` (Cloudflare Pages + `/api/*` edge proxy function in `functions/api/[[path]].js`)
 - **Edge Bridge:** Cloudflare Quick Tunnel (`https://*.trycloudflare.com`) locked with `X-Origin-Secret` (`OriginLockMiddleware`)
 - **Backend + Local AI (Windows Laptop):** FastAPI (`127.0.0.1:8000` via `scripts/run_backend_win.py` with `WindowsSelectorEventLoopPolicy`) + Local Ollama (`qwen2.5-coder:1.5b-instruct`) + Scanners (`gitleaks`, `semgrep`, `osv-scanner`)
-- **Auth + Database:** Supabase `reporx-prod` (`https://tkldozmblacstiwywynl.supabase.co`, JWKS verification, IPv4 Session Pooler PostgreSQL 17.12, Alembic head `0007`)
+- **Auth + Database:** Supabase `reporx-prod` (`https://tkldozmblacstiwywynl.supabase.co`, JWKS verification, Supabase Pooler `:6543` PostgreSQL 17.12, Alembic head `0007`)
 
 ---
 
@@ -23,7 +23,7 @@ powershell -ExecutionPolicy Bypass -File ".\scripts\start_hybrid_demo.ps1"
 ```
 
 What this script does automatically:
-1. Checks Supabase PostgreSQL (`SELECT 1` over IPv4 Session Pooler).
+1. Checks Supabase PostgreSQL (`SELECT 1` over Supabase Pooler `:6543`).
 2. Verifies local Ollama (`/api/tags`) and selects `qwen2.5-coder:1.5b-instruct`.
 3. Reports host scanner binaries (`gitleaks`, `semgrep`, `osv-scanner`, `trivy`).
 4. Launches Cloudflare Quick Tunnel (`trycloudflare.com`) to `127.0.0.1:8000` (avoid restarting repeatedly inside a short window to prevent `trycloudflare.com` 429 rate limits).

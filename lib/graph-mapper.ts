@@ -17,6 +17,7 @@ export interface SystemNodePayload extends Record<string, unknown> {
   dimmed?: boolean;
   highlighted?: boolean;
   playbackState?: 'active' | 'visited' | 'pending';
+  playbackStepNumber?: number;
   direction: 'LR' | 'TB';
   onToggleCluster?: (layer: NodeLayerCategory) => void;
 }
@@ -28,6 +29,7 @@ export interface SystemEdgePayload extends Record<string, unknown> {
   inferred?: boolean;
   pulse?: boolean;
   playbackActive?: boolean;
+  playbackOutgoing?: boolean;
   playbackVisited?: boolean;
   highlighted?: boolean;
   dimmed?: boolean;

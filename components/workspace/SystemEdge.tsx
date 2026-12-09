@@ -31,17 +31,22 @@ export function SystemEdge({
   });
 
   const isPlaybackActive = Boolean(data?.playbackActive);
+  const isPlaybackOutgoing = Boolean(data?.playbackOutgoing);
   const isPlaybackVisited = Boolean(data?.playbackVisited);
-  const isHighlighted = Boolean(selected || data?.highlighted || isPlaybackActive);
+  const isHighlighted = Boolean(selected || data?.highlighted || isPlaybackActive || isPlaybackOutgoing);
   const isInferred = Boolean(data?.inferred);
 
-  const strokeColor = isHighlighted
+  const strokeColor = isPlaybackActive
     ? 'var(--accent)'
-    : isPlaybackVisited
-      ? 'var(--good)'
-      : isInferred
-        ? 'var(--workspace-inferred)'
-        : 'var(--workspace-track)';
+    : isPlaybackOutgoing
+      ? 'var(--info)'
+      : isHighlighted
+        ? 'var(--accent)'
+        : isPlaybackVisited
+          ? 'var(--good)'
+          : isInferred
+            ? 'var(--workspace-inferred)'
+            : 'var(--workspace-track)';
 
   return (
     <>
@@ -51,21 +56,21 @@ export function SystemEdge({
         markerEnd={markerEnd}
         style={{
           stroke: strokeColor,
-          strokeWidth: isPlaybackActive ? 2.5 : isHighlighted ? 2 : isPlaybackVisited ? 1.75 : 1.25,
-          strokeDasharray: isInferred ? '5 5' : undefined,
-          opacity: data?.dimmed ? 0.2 : 1,
+          strokeWidth: isPlaybackActive ? 2.75 : isPlaybackOutgoing ? 2 : isHighlighted ? 2 : isPlaybackVisited ? 1.75 : 1.25,
+          strokeDasharray: isPlaybackOutgoing ? '6 4' : isInferred ? '5 5' : undefined,
+          opacity: data?.dimmed ? 0.18 : 1,
           transition: 'opacity 150ms ease, stroke 150ms ease, stroke-width 150ms ease',
         }}
       />
-      {(data?.pulse || isPlaybackActive) && (
-        <circle r={isPlaybackActive ? '4' : '3'} className="atlas-map-edge-pulse">
+      {(data?.pulse || isPlaybackActive || isPlaybackOutgoing) && (
+        <circle r={isPlaybackActive ? '4.5' : isPlaybackOutgoing ? '3.5' : '3'} className="atlas-map-edge-pulse">
           <animateMotion
             path={edgePath}
-            dur={isPlaybackActive ? '0.9s' : '0.72s'}
-            repeatCount={isPlaybackActive ? 'indefinite' : undefined}
+            dur={isPlaybackActive ? '0.85s' : isPlaybackOutgoing ? '1.25s' : '0.72s'}
+            repeatCount={isPlaybackActive || isPlaybackOutgoing ? 'indefinite' : undefined}
             fill="freeze"
           />
-          {!isPlaybackActive && (
+          {!isPlaybackActive && !isPlaybackOutgoing && (
             <animate attributeName="opacity" values="1;1;0" keyTimes="0;0.8;1" dur="0.72s" fill="freeze" />
           )}
         </circle>

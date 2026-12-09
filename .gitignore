@@ -46,4 +46,6 @@ pgdata/
 backend/_tmp_run*.py
 artifacts/
 supabase/.temp/
+playwright-report/
+test-results/
 
