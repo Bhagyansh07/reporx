@@ -5,7 +5,8 @@ Run: python scripts/smoke_ui_import_map.py
 
 Env:
   REPORX_UI_BASE      (default: http://localhost:3000)
-  REPORX_SMOKE_REPO   (default: https://github.com/Bhagyansh07/reporx)
+  REPORX_SMOKE_REPO   (default: https://github.com/nsidnev/fastapi-realworld-example-app)
+  REPORX_SMOKE_NODE   (optional: map node search, defaults to create_articles_table)
   REPORX_CHROME_PATH  (optional: explicit Chromium/Chrome executable)
 """
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
 
@@ -30,7 +32,7 @@ def _launch_browser(p):
 
 def main() -> int:
     base = os.environ.get("REPORX_UI_BASE", "http://localhost:3000").rstrip("/")
-    repo = os.environ.get("REPORX_SMOKE_REPO", "https://github.com/Bhagyansh07/reporx")
+    repo = os.environ.get("REPORX_SMOKE_REPO", "https://github.com/nsidnev/fastapi-realworld-example-app")
     out = Path("artifacts/jecrc-major-project-report")
     out.mkdir(parents=True, exist_ok=True)
 
@@ -49,7 +51,7 @@ def main() -> int:
             return 1
         demo.first.click()
         page.wait_for_load_state("domcontentloaded", timeout=60000)
-        page.wait_for_timeout(3500)
+        page.get_by_text("Backend connected", exact=True).wait_for(timeout=20000)
 
         page.locator("#import-gh-url").fill(repo)
         page.get_by_role("button", name="Import & Analyze").click()
@@ -66,23 +68,14 @@ def main() -> int:
             browser.close()
             return 1
 
-        # open code explorer from a node
-        page.evaluate(
-            """() => {
-          const nodes = [...document.querySelectorAll('.react-flow__node')];
-          const target = nodes.find(n => n.innerText.toLowerCase().includes('lib/api.ts')) || nodes[0];
-          if (target) target.dispatchEvent(new MouseEvent('click', {bubbles:true}));
-        }"""
-        )
-        page.wait_for_timeout(1200)
-        btn = page.get_by_role("button", name="Open in Code Explorer")
-        if btn.count() > 0:
-            btn.first.click()
-            page.wait_for_timeout(1500)
-            page.screenshot(path=str(out / "smoke-code-explorer.png"), full_page=False)
-            print("CODE_EXPLORER=ok")
-        else:
-            print("CODE_EXPLORER=missing")
+        search = page.get_by_role("textbox", name="Search graph nodes")
+        search.fill(os.environ.get("REPORX_SMOKE_NODE", "create_articles_table"))
+        search.press("Enter")
+        page.get_by_role("button", name="Open in Code Explorer").click()
+        page.get_by_role("heading", name="Code Explorer", exact=True).wait_for()
+        page.locator(".atlas-code-source [aria-current='location']").wait_for()
+        page.screenshot(path=str(out / "smoke-code-explorer.png"), full_page=False)
+        print("CODE_EXPLORER=ok")
 
         # AI fallback honesty
         page.locator("button", has_text="AI Insights").first.click()
@@ -90,7 +83,7 @@ def main() -> int:
         run = page.get_by_role("button", name="Generate Intelligence Report")
         if run.count() > 0:
             run.first.click()
-            page.wait_for_timeout(8000)
+            page.get_by_text("Fallback result (no live model call)", exact=True).wait_for(timeout=65000)
             body = page.locator("body").inner_text().lower()
             has_fallback = "fallback result" in body or "no live llm provider configured" in body
             print(f"AI_FALLBACK_HONEST={has_fallback}")
@@ -109,7 +102,7 @@ def main() -> int:
         page.reload(wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(4000)
         body = page.locator("body").inner_text().lower()
-        persisted = "bhagyansh07/reporx" in body
+        persisted = urlparse(repo).path.strip("/").removesuffix(".git").lower() in body
         print(f"PERSISTED_PROJECT={persisted}")
         if not persisted:
             print("FAIL: project not visible after reload")
