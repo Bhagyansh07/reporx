@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     supabase_anon_key: str | None = None
     supabase_service_role_key: str | None = None
     supabase_jwt_secret: str | None = None
+    supabase_jwks_url: str | None = None
+    supabase_jwt_issuer: str | None = None
+    supabase_jwt_audience: str | None = None
     # Demo sign-in token lifetime. Stable per-browser identity, no secrets.
     demo_token_ttl_seconds: int = 43200
 
@@ -72,6 +75,7 @@ class Settings(BaseSettings):
     # --- edge (all optional) --------------------------------------------
     turnstile_site_key: str | None = None
     turnstile_secret: str | None = None
+    turnstile_required: bool = False
     cloudflare_ai_gateway_url: str | None = None
     cloudflare_account_id: str | None = None
     cloudflare_zone_id: str | None = None

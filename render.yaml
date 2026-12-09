@@ -1,16 +1,9 @@
-# Render blueprint: one public URL, one Docker image (API + built UI).
-# Create a Blueprint from this repo, then open the service URL.
-#
-# The free web plan sleeps after inactivity; the free Postgres expires after
-# 30 days. That is fine for a demo, not for real tenants. DEMO_MODE=true keeps
-# the product usable with no external keys; set it to false and add Supabase
-# auth before you put real data behind it.
-
 services:
   - type: web
-    name: reporx
+    name: reporx-api
     runtime: docker
-    dockerfilePath: ./Dockerfile
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
     plan: free
     healthCheckPath: /api/health
     autoDeploy: true
@@ -18,36 +11,34 @@ services:
       - key: APP_ENV
         value: production
       - key: DEMO_MODE
-        value: "true"
+        value: "false"
       - key: CORS_ORIGINS
-        value: ""
+        value: https://reporx.pages.dev
       - key: WORKER_INLINE
         value: "true"
       - key: RATE_LIMIT_ENABLED
         value: "true"
-      - key: LLM_MODE
-        value: auto
-      - key: DATABASE_URL
-        fromDatabase:
-          name: reporx-db
-          property: connectionString
       - key: PROVIDER_KEY_SECRET
         generateValue: true
       - key: BUNDLE_SIGNING_KEY
         generateValue: true
-      - key: GEMINI_API_KEY
+      - key: DATABASE_URL
         sync: false
-      - key: GROQ_API_KEY
+      - key: SUPABASE_URL
+        value: https://tkldozmblacstiwywynl.supabase.co
+      - key: SUPABASE_ANON_KEY
         sync: false
+      - key: SUPABASE_JWKS_URL
+        value: https://tkldozmblacstiwywynl.supabase.co/auth/v1/.well-known/jwks.json
+      - key: SUPABASE_JWT_ISSUER
+        value: https://tkldozmblacstiwywynl.supabase.co/auth/v1
+      - key: SUPABASE_JWT_AUDIENCE
+        value: authenticated
+      - key: ORIGIN_SHARED_SECRET
+        generateValue: true
+      - key: LLM_MODE
+        value: auto
       - key: OPENROUTER_API_KEY
         sync: false
-      - key: GITHUB_TOKEN
+      - key: GEMINI_API_KEY
         sync: false
-      - key: OLLAMA_BASE_URL
-        sync: false
-
-databases:
-  - name: reporx-db
-    plan: free
-    databaseName: reporx
-    user: reporx

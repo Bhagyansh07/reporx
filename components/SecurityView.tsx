@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useWorkspace } from '../lib/workspace';
-import { api } from '../lib/api';
+import { api, downloadAuthorizedFile, errorMessage } from '../lib/api';
+import type { ViewKey } from '../lib/types';
 import {
   Badge,
   Button,
@@ -15,10 +16,15 @@ import {
   severityTone,
 } from './ui';
 
-export default function SecurityView({ embedded = false }: { embedded?: boolean }) {
+export default function SecurityView({
+  embedded = false, onNavigate,
+}: { embedded?: boolean; onNavigate?: (view: ViewKey) => void }) {
   const {
     meta,
     policy,
+    imports,
+    intelligence,
+    openCodeFile,
     isolation,
     rls,
     findings,
@@ -36,6 +42,8 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
   } = useWorkspace();
   const [scanJob, setScanJob] = useState<any>(null);
   const [scanJobMsg, setScanJobMsg] = useState<string | null>(null);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const [fixPrMsg, setFixPrMsg] = useState<string | null>(null);
   useEffect(() => {
     if (!token || !scanJob?.id) return;
     if (['completed','failed','cancelled'].includes(scanJob.status)) return;
@@ -52,15 +60,19 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
     return base;
   }, [findings]);
 
+  const indexedPaths = new Set(intelligence?.codebase_map?.files ?? []);
+  const currentImport = imports.find((entry) => entry.id === intelligence?.import_id) ?? imports[0];
+
   return (
-    <div className={embedded ? 'view embedded' : 'view'}>
+    <div className={embedded ? 'view embedded atelier-security' : 'view atelier-security'}>
       {!embedded && (
         <ViewHead
-          code="Advanced"
-          title="Safety checks"
-          description="Extra safety checks for this app. These are optional for the demo."
+          code="Inspection"
+          title="Security & Quality"
+          description="Review repository intake findings, build scanners, and finding status."
           aside={
             <>
+              {onNavigate && <Button size="sm" variant="subtle" onClick={() => onNavigate("history")}>Scan history</Button>}
               <Button size="sm" variant="subtle" onClick={() => void loadPolicy()} loading={busy === 'policy'}>
                 Refresh
               </Button>
@@ -89,9 +101,96 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
         </div>
       )}
 
+      {!embedded && (
+        <Panel title="Repository intake" actions={currentImport && (
+          <Badge tone={currentImport.status === 'quarantined' ? 'warn' : 'neutral'}>{currentImport.status}</Badge>
+        )}>
+          {currentImport ? (
+            <dl className="atlas-security-summary">
+              <div><dt>Source</dt><dd>{currentImport.source ?? currentImport.kind}</dd></div>
+              <div><dt>Potential secret matches</dt><dd>{currentImport.secret_findings}</dd></div>
+              <div><dt>Taint pattern matches</dt><dd>{currentImport.taint_findings}</dd></div>
+              <div><dt>Build scanner results</dt><dd>{scan ? scan.status : 'No results loaded'}</dd></div>
+            </dl>
+          ) : <p className="panel-note">Import a repository to see its intake findings.</p>}
+        </Panel>
+      )}
+      <Panel
+        title="Issues found"
+        actions={
+          <div className="actions">
+            {findings.length > 0 && <><Badge tone={counts.critical + counts.high > 0 ? 'bad' : 'muted'}>{counts.critical + counts.high} important</Badge>
+            <Badge tone={counts.medium > 0 ? 'warn' : 'muted'}>{counts.medium} medium</Badge>
+            <Badge tone="muted">{counts.low + counts.info} low/info</Badge></>}
+            {activeRun && (
+              <>
+                <Button size="sm" variant="subtle" onClick={() => { setExportMsg(null); void downloadAuthorizedFile(token, `/runs/${activeRun.id}/security/findings/export?format=json`, `findings-${activeRun.id.slice(0, 8)}.json`).catch((e: unknown) => setExportMsg(errorMessage(e))); }}>Export JSON</Button>
+                <Button size="sm" variant="subtle" onClick={() => { setExportMsg(null); void downloadAuthorizedFile(token, `/runs/${activeRun.id}/security/findings/export?format=sarif`, `findings-${activeRun.id.slice(0, 8)}.sarif.json`).catch((e: unknown) => setExportMsg(errorMessage(e))); }}>Export SARIF</Button>
+                <Button size="sm" variant="subtle" onClick={() => { setExportMsg(null); void downloadAuthorizedFile(token, `/runs/${activeRun.id}/report?format=html`, `report-${activeRun.id.slice(0, 8)}.html`).catch((e: unknown) => setExportMsg(errorMessage(e))); }}>Report HTML</Button>
+                <Button size="sm" variant="subtle" onClick={() => { setExportMsg(null); void downloadAuthorizedFile(token, `/runs/${activeRun.id}/report?format=pdf`, `report-${activeRun.id.slice(0, 8)}.pdf`).catch((e: unknown) => setExportMsg(errorMessage(e))); }}>Report PDF</Button>
+              </>
+            )}
+          </div>
+        }
+      >
+        {exportMsg && <p className="inline-error" style={{ marginBottom: 12 }}>{exportMsg}</p>}
+        {findings.length === 0 ? (
+          <Empty title="No issues loaded">Run a scan or click Load issues.</Empty>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Level</th>
+                  <th>Issue</th>
+                  <th>Where</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {findings.map((finding) => (
+                  <tr key={finding.id}>
+                    <td><Badge tone={severityTone(finding.severity)}>{finding.severity}</Badge></td>
+                    <td>
+                      <div className="cell-title">
+                        <span className="name">{finding.rule || finding.scanner || 'Issue'}</span>
+                        <span className="cell-sub">{finding.message}</span>
+                      </div>
+                    </td>
+                    <td className="mono dim">
+                      {onNavigate && finding.file && indexedPaths.has(finding.file) ? (
+                        <button type="button" className="text-[var(--accent)] hover:underline" onClick={() => {
+                          openCodeFile(finding.file!, finding.line);
+                          onNavigate('code_explorer');
+                        }}>
+                          {finding.file}{finding.line ? `:${finding.line}` : ''}
+                        </button>
+                      ) : (
+                        <span>{finding.file ?? finding.scanner ?? 'app'}{finding.file && finding.line ? `:${finding.line}` : ''}</span>
+                      )}
+                    </td>
+                    <td><Badge tone={finding.status==='resolved'?'good':finding.status==='false_positive'?'muted':'warn'}>{finding.status || 'open'}</Badge></td>
+                    <td className="actions">
+                      <Button size="sm" variant="subtle" onClick={() => void updateFindingStatus(finding.id, finding.status==='resolved'?'open':'resolved')}>{finding.status==='resolved'?'Reopen':'Resolve'}</Button>
+                      <Button size="sm" variant="ghost" onClick={() => void updateFindingStatus(finding.id, 'false_positive')}>False positive</Button>
+                      <Button size="sm" variant="ghost" onClick={async () => { const p = await guidedFix(finding.id); if (p) setFixPlan(p); }}>Guided fix plan</Button>
+                      <Button size="sm" variant="ghost" onClick={async () => { const p = await guidedFix(finding.id, { apply: true }); if (p) setFixPlan(p); }}>Apply in isolated copy</Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {meta?.version && <p className="meta-line" style={{ marginTop: 12 }}>App version {meta.version}</p>}
+      </Panel>
+
+
+
       <div className="grid-two">
-        <Panel title="Basic protection" actions={<Badge tone="neutral">status</Badge>}>
-          <p className="panel-note">This shows which safety features are turned on in this app. Real scanner binaries (Semgrep/Gitleaks/Trivy/OSV) are not configured in this environment; scans use built-in local rules and are labeled simulated/not-run where applicable.</p>
+        <Panel title="Policy configuration" actions={<Badge tone="neutral">status</Badge>}>
+          <p className="panel-note">Configured policy applies to build checks. Scanner results report whether each scanner ran.</p>
           {!policy ? (
             <Empty title="No safety info yet">Click Refresh to load it.</Empty>
           ) : (
@@ -101,6 +200,14 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
                 { name: 'Scan policy', ok: !!policy.scan_policy && Object.keys(policy.scan_policy).length > 0, detail: 'Rules that control safety scans.' },
                 { name: 'Approval rules', ok: !!policy.approval_rules && Object.keys(policy.approval_rules).length > 0, detail: 'Rules for actions that need approval.' },
                 { name: 'Audit record', ok: true, detail: 'Build actions are recorded.' },
+                ...(meta?.scanners
+                  ? [
+                      { name: 'Gitleaks binary', ok: Boolean(meta.scanners.gitleaks), detail: meta.scanners.gitleaks ? 'Installed on backend host.' : 'Not installed (reported as not_run).' },
+                      { name: 'Semgrep binary', ok: Boolean(meta.scanners.semgrep), detail: meta.scanners.semgrep ? 'Installed on backend host.' : 'Not installed (reported as not_run).' },
+                      { name: `Trivy (${meta.scanners.trivy_mode})`, ok: Boolean(meta.scanners.trivy), detail: meta.scanners.trivy ? 'Available on backend host.' : 'Not installed (reported as not_run).' },
+                      { name: 'OSV-Scanner', ok: Boolean(meta.scanners.osv_scanner), detail: meta.scanners.osv_scanner ? 'Installed on backend host.' : 'Not installed (reported as not_run).' },
+                    ]
+                  : []),
               ].map((item) => (
                 <div className="check" key={item.name}>
                   <div className="check-main">
@@ -117,8 +224,8 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
           )}
         </Panel>
 
-        <Panel title="Run a safety check" actions={<Badge tone={activeRun ? 'accent' : 'muted'}>{activeRun ? 'build selected' : 'no build'}</Badge>}>
-          <p className="panel-note">These checks are mainly for developers. You can skip them in a normal demo.</p>
+        <Panel title="Build and isolation checks" actions={<Badge tone={activeRun ? 'accent' : 'muted'}>{activeRun ? 'build selected' : 'no build'}</Badge>}>
+          <p className="panel-note">Build scanners require a selected build. Isolation checks can run independently.</p>
           <div className="actions wrap" style={{ marginBottom: 12 }}>
             <Button
               size="sm"
@@ -198,7 +305,7 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
             <div className="subpanel" style={{ marginTop: 12 }}>
               <h3>Last scan</h3>
               <p>
-                <Badge tone={(scan.findings ?? 0) === 0 ? 'good' : 'warn'}>{scan.findings ?? 0} issues</Badge>{' '}
+                <Badge tone={(scan.findings ?? 0) === 0 ? "neutral" : "warn"}>{scan.findings ?? 0} issues</Badge>{' '}
                 finished in {formatMs(scan.duration_ms)}
                 <Badge tone={scan.simulated ? 'warn' : 'good'}>{scan.simulated ? 'local rules (demo-labeled)' : 'local scan evidence'}</Badge>
                 {scan.blocked && <Badge tone="bad">blocked</Badge>}
@@ -214,7 +321,7 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
                           <div className="check-detail">{String(s.reason || s.mode || s.status || '')}</div>
                         </div>
                       </div>
-                      <Badge tone={s.status === 'ran' ? 'good' : 'muted'}>{s.status === 'ran' ? 'ran (local)' : 'not run'}</Badge>
+                      <Badge tone={s.status === "ran" ? "good" : "muted"}>{s.status === "ran" ? "ran (local)" : String(s.status ?? "unreported").replaceAll("_", " ")}</Badge>
                     </div>
                   ))}
                 </div>
@@ -223,63 +330,6 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
           )}
         </Panel>
       </div>
-
-      <Panel
-        title="Issues found"
-        actions={
-          <div className="actions">
-            <Badge tone={counts.critical + counts.high > 0 ? 'bad' : 'muted'}>{counts.critical + counts.high} important</Badge>
-            <Badge tone={counts.medium > 0 ? 'warn' : 'muted'}>{counts.medium} medium</Badge>
-            <Badge tone="muted">{counts.low + counts.info} low/info</Badge>
-            {activeRun && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${activeRun.id}/security/findings/export?format=json`} target="_blank" rel="noreferrer">Export JSON</a>}
-            {activeRun && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${activeRun.id}/security/findings/export?format=sarif`} target="_blank" rel="noreferrer">Export SARIF</a>}
-            {activeRun && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${activeRun.id}/report?format=html`} target="_blank" rel="noreferrer">Report HTML</a>}
-            {activeRun && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${activeRun.id}/report?format=pdf`} target="_blank" rel="noreferrer">Report PDF</a>}
-          </div>
-        }
-      >
-        {findings.length === 0 ? (
-          <Empty title="No issues loaded">Run a scan or click Load issues.</Empty>
-        ) : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Level</th>
-                  <th>Issue</th>
-                  <th>Where</th>
-                  <th>Status</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {findings.map((finding) => (
-                  <tr key={finding.id}>
-                    <td><Badge tone={severityTone(finding.severity)}>{finding.severity}</Badge></td>
-                    <td>
-                      <div className="cell-title">
-                        <span className="name">{finding.rule || finding.scanner || 'Issue'}</span>
-                        <span className="cell-sub">{finding.message}</span>
-                      </div>
-                    </td>
-                    <td className="mono dim">{finding.file ?? finding.scanner ?? 'app'}</td>
-                    <td><Badge tone={finding.status==='resolved'?'good':finding.status==='false_positive'?'muted':'warn'}>{finding.status || 'open'}</Badge></td>
-                    <td className="actions">
-                      <Button size="sm" variant="subtle" onClick={() => void updateFindingStatus(finding.id, finding.status==='resolved'?'open':'resolved')}>{finding.status==='resolved'?'Reopen':'Resolve'}</Button>
-                      <Button size="sm" variant="ghost" onClick={() => void updateFindingStatus(finding.id, 'false_positive')}>False positive</Button>
-                      <Button size="sm" variant="ghost" onClick={async () => { const p = await guidedFix(finding.id); if (p) setFixPlan(p); }}>Guided fix plan</Button>
-                      <Button size="sm" variant="ghost" onClick={async () => { const p = await guidedFix(finding.id, { apply: true }); if (p) setFixPlan(p); }}>Apply in isolated copy</Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <p className="meta-line" style={{ marginTop: 12 }}>App version: {meta?.version ?? '0.0.0'}</p>
-      </Panel>
-
-
 
       <Panel title="Guided Fix plan / evidence">
         <p className="muted small">Guided Fix generates a reviewable diff plan from real imported source. "Apply in isolated copy" applies only to a temporary copy (original import is never mutated), then runs allowlisted tests/rescan when requested and reports evidence.</p>
@@ -308,12 +358,14 @@ export default function SecurityView({ embedded = false }: { embedded?: boolean 
                   const commit_message = (document.getElementById('fixpr-commit') as HTMLInputElement)?.value;
                   const pr_title = (document.getElementById('fixpr-title') as HTMLInputElement)?.value;
                   const file_path = String(fixPlan?.file || '');
-                  if (!repo_url || !base_branch || !new_branch || !file_path) { alert('Missing repo/base/new branch/file path.'); return; }
+                  if (!repo_url || !base_branch || !new_branch || !file_path) { setFixPrMsg('Missing repo/base/new branch/file path.'); return; }
+                  setFixPrMsg(null);
                   try {
                     const res = await api.createGithubFixPr(token, { repo_url, base_branch, new_branch, file_path, file_content: String(fixPlan.patched_content), commit_message, pr_title, pr_body: 'Created by RepoRx guided fix (explicit user action). Review before merge.' });
                     setFixPlan((p:any)=>({...(p||{}), github_pr: res}));
                   } catch (e:any) { setFixPlan((p:any)=>({...(p||{}), github_pr: { status:'error', message: String(e?.message||e) }})); }
                 }}>Create PR via GitHub API</Button>
+                {fixPrMsg && <p className="inline-error">{fixPrMsg}</p>}
                 <p className="muted small">Uses GitHub token permissions. If not configured/permitted, the API returns an honest error.</p>
               </div>
             </details>

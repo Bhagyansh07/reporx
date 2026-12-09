@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Activity,
@@ -11,7 +11,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Code2,
-  Command,
   FileCode2,
   FileText,
   Folder,
@@ -31,11 +30,12 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { resolveSupabaseAuth } from '../lib/api';
+import { ThemeToggle } from '../lib/theme';
 import { useWorkspace } from '../lib/workspace';
 import type { ImportTreeEntry, ViewKey } from '../lib/types';
 import { BrandMark } from './BrandMark';
-import { Badge, Button, StatusDot } from './ui';
-import { CommandPalette } from './workspace/CommandPalette';
+import { Button, StatusDot } from './ui';
 
 const PRIMARY_NAV: Array<{
   key: ViewKey;
@@ -69,14 +69,18 @@ function AuthGate() {
   const { meta, signInWithToken, bootstrap, busy, error } = useWorkspace();
   const [raw, setRaw] = useState('');
   const demoMode = meta?.demo_mode ?? true;
+  const supa = resolveSupabaseAuth(meta?.auth, demoMode);
 
   return (
     <div
       data-surface="workspace"
       className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] p-6 text-[var(--text-primary)]"
     >
-      <div className="w-full max-w-md rounded-[12px] border border-[var(--border-strong)] bg-[var(--surface-main)] p-7 shadow-[var(--shadow-panel)]">
-        <BrandMark size={30} tone="dark" />
+      <div className="atlas-glass w-full max-w-md rounded-[12px] border border-[var(--glass-border)] p-7 shadow-[var(--shadow-panel)]">
+        <div className="flex items-center justify-between gap-3">
+          <BrandMark size={30} tone="dark" />
+          <ThemeToggle defaultTheme="dark" />
+        </div>
         <h1 className="mt-5 text-xl font-semibold text-[var(--text-primary)]">
           {demoMode ? 'Reconnect Workspace' : 'Sign in required'}
         </h1>
@@ -90,36 +94,52 @@ function AuthGate() {
             {error}
           </div>
         )}
-        {demoMode ? (
-          <div className="mt-5">
-            <Button variant="primary" onClick={() => void bootstrap()} loading={busy === 'auth'}>
-              Open Demo Workspace
-            </Button>
-          </div>
-        ) : (
-          <div className="mt-5 space-y-3">
-            <label className="field-label" htmlFor="access-token">
-              Access token
-            </label>
-            <textarea
-              id="access-token"
-              className="textarea"
-              rows={4}
-              value={raw}
-              spellCheck={false}
-              placeholder="Paste your Supabase access token"
-              onChange={(event) => setRaw(event.target.value)}
-            />
-            <Button
-              variant="primary"
-              disabled={raw.trim().length < 20}
-              loading={busy === 'auth'}
-              onClick={() => void signInWithToken(raw)}
-            >
-              Continue
-            </Button>
-          </div>
-        )}
+        <div className="mt-5 space-y-4">
+          {supa.configured && (
+            <div className="flex flex-wrap gap-2">
+              <Link className="btn btn-primary btn-sm" href="/login/">
+                Sign in with email
+              </Link>
+              <Link className="btn btn-subtle btn-sm" href="/signup/">
+                Create account
+              </Link>
+            </div>
+          )}
+          {demoMode ? (
+            <div>
+              <Button
+                variant={supa.configured ? 'subtle' : 'primary'}
+                onClick={() => void bootstrap()}
+                loading={busy === 'auth'}
+              >
+                Open Demo Workspace
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <label className="field-label" htmlFor="access-token">
+                Access token
+              </label>
+              <textarea
+                id="access-token"
+                className="textarea"
+                rows={4}
+                value={raw}
+                spellCheck={false}
+                placeholder="Paste your Supabase access token"
+                onChange={(event) => setRaw(event.target.value)}
+              />
+              <Button
+                variant="subtle"
+                disabled={raw.trim().length < 20}
+                loading={busy === 'auth'}
+                onClick={() => void signInWithToken(raw)}
+              >
+                Continue
+              </Button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -195,15 +215,14 @@ export default function Shell({
   children: ReactNode;
 }) {
   const {
-    status,
     mode,
     meta,
-    health,
     user,
     projects,
     activeProject,
     activeProjectId,
     selectProject,
+    imports,
     importTree,
     intelligence,
     selectedFilePath,
@@ -221,36 +240,45 @@ export default function Shell({
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [secondaryOpen, setSecondaryOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setPaletteOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  if (mode === 'loading') {
+    return (
+      <div
+        data-surface="workspace"
+        className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] p-6 text-[var(--text-primary)]"
+      >
+        <div className="atlas-glass flex w-full max-w-sm flex-col items-center gap-3 rounded-[12px] border border-[var(--glass-border)] p-7 text-center shadow-[var(--shadow-panel)]">
+          <BrandMark size={30} tone="dark" />
+          <p className="font-mono text-xs uppercase tracking-wider text-[var(--text-muted)]">
+            Verifying workspace session...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (mode === 'auth') return <AuthGate />;
 
-  const demo = Boolean(user?.demo || meta?.demo_mode);
+  const demo = user ? Boolean(user.demo) : Boolean(meta?.demo_mode);
+  const supa = resolveSupabaseAuth(meta?.auth, demo);
+  const currentView = [...PRIMARY_NAV, ...SECONDARY_NAV].find((item) => item.key === view);
+  const currentImport = imports.find((item) => item.id === intelligence?.import_id) ?? imports[0];
   const isSecondaryActive = SECONDARY_NAV.some((item) => item.key === view);
 
   return (
     <div
       data-surface="workspace"
-      className="flex min-h-screen flex-col bg-[var(--bg-page)] text-[var(--text-primary)]"
+      className="atlas-workspace-shell flex flex-col bg-[var(--bg-page)] text-[var(--text-primary)]"
     >
       {/* Top Application Bar */}
-      <header className="sticky top-0 z-40 flex h-14 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-main)] px-3.5 sm:px-5">
+      <header className="atlas-workspace-top atlas-glass sticky top-0 z-40 flex h-14 items-center justify-between gap-3 border-b border-[var(--glass-border)] px-3.5 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label="Toggle workspace menu"
+            aria-expanded={mobileMenuOpen}
+            aria-controls={mobileMenuOpen ? "atlas-mobile-workspace-nav" : undefined}
             className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-primary)] lg:hidden"
           >
             {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
@@ -258,58 +286,28 @@ export default function Shell({
 
           <BrandMark size={26} tone="dark" />
 
-          <span className="hidden h-5 w-[1px] bg-[var(--border)] sm:block" />
-
-          {/* Project Selector */}
-          <div className="hidden items-center gap-2 sm:flex">
+          {projects.length > 0 && (
             <select
               aria-label="Active project"
               value={activeProjectId ?? ''}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (val) void selectProject(val);
-              }}
-              className="h-8 max-w-[220px] rounded-[6px] border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] focus:border-[var(--accent-border)] focus:outline-none"
+              onChange={(event) => void selectProject(event.target.value)}
+              className="hidden h-8 max-w-[220px] rounded-[6px] border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] sm:block"
             >
-              {projects.length === 0 && <option value="">No projects</option>}
-              {projects.map((proj) => (
-                <option key={proj.id} value={proj.id} className="bg-[#171B15]">
-                  {proj.name}
+              {projects.map((project) => (
+                <option key={project.id} value={project.id} className="bg-[var(--surface-main)]">
+                  {project.name}
                 </option>
               ))}
             </select>
-
-            {mode === 'offline' ? (
-              <Badge tone="bad" title="Backend API unreachable">
-                Offline
-              </Badge>
-            ) : status === 'loading' ? (
-              <Badge tone="muted">Connecting</Badge>
-            ) : (
-              <Badge tone={health?.database === 'ok' ? 'good' : 'warn'}>
-                {health?.database === 'ok' ? 'Backend connected' : 'Preview mode'}
-              </Badge>
-            )}
-          </div>
+          )}
+          <span aria-hidden="true" className="hidden text-[var(--text-muted)] xl:inline">/</span>
+          <span className="atlas-workspace-crumb hidden font-mono text-[11px] text-[var(--text-secondary)] xl:inline">
+            {currentView?.label ?? 'Workspace'}
+          </span>
         </div>
 
-        {/* Command Palette Trigger */}
-        <button
-          type="button"
-          onClick={() => setPaletteOpen(true)}
-          className="hidden h-8 w-full max-w-xs items-center justify-between gap-2 rounded-[6px] border border-[var(--border)] bg-[var(--bg-page)] px-3 text-xs text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)] md:flex"
-        >
-          <span className="flex items-center gap-2 truncate">
-            <Command className="h-3.5 w-3.5" />
-            <span>Jump to view, node, or file...</span>
-          </span>
-          <kbd className="rounded border border-[var(--border)] bg-[var(--surface-main)] px-1.5 py-0.5 font-mono text-[10px]">
-            ⌘K
-          </kbd>
-        </button>
-
-        {/* Right Controls */}
         <div className="flex items-center gap-2">
+          <ThemeToggle defaultTheme="dark" />
           {importTree.length > 0 && view !== 'code_explorer' && (
             <button
               type="button"
@@ -349,6 +347,24 @@ export default function Shell({
             <RefreshCw className={`h-3.5 w-3.5 ${busy === 'refresh' ? 'animate-spin' : ''}`} />
           </button>
 
+          {user?.email && !demo && (
+            <span
+              title={`${user.email} (${user.role})`}
+              className="hidden max-w-[160px] truncate rounded-[6px] border border-[var(--border)] bg-[var(--surface-elevated)] px-2 py-1 font-mono text-[10.5px] text-[var(--text-secondary)] xl:inline-block"
+            >
+              {user.email}
+            </span>
+          )}
+
+          {demo && supa.configured && (
+            <Link
+              href="/login/"
+              className="hidden rounded-[6px] border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] sm:inline-flex"
+            >
+              Sign in
+            </Link>
+          )}
+
           {demo ? (
             <button
               type="button"
@@ -362,7 +378,7 @@ export default function Shell({
             <button
               type="button"
               onClick={signOut}
-              className="hidden rounded-[6px] border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] sm:inline-flex"
+              className="inline-flex shrink-0 items-center rounded-[6px] border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               Sign out
             </button>
@@ -394,14 +410,15 @@ export default function Shell({
       <div className="relative flex flex-1 min-h-0">
         {/* Left Navigation Rail */}
         <aside
-          className={`hidden shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-main)] transition-all duration-150 lg:flex ${
-            railCollapsed ? 'w-[60px]' : 'w-[224px]'
+          aria-label="Workspace sidebar"
+          className={`atlas-workspace-rail hidden shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-main)] transition-all duration-150 lg:flex ${
+            railCollapsed ? 'w-[58px]' : 'w-[192px]'
           }`}
         >
           <div className="flex items-center justify-between px-3 pt-3 pb-1">
             {!railCollapsed && (
               <span className="px-2 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)]">
-                Platform
+                Workspace
               </span>
             )}
             <button
@@ -456,6 +473,7 @@ export default function Shell({
               <button
                 type="button"
                 onClick={() => setSecondaryOpen((prev) => !prev)}
+                aria-expanded={secondaryOpen || isSecondaryActive}
                 className="flex w-full items-center justify-between rounded-[5px] px-2 py-1 text-left font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
               >
                 <span>Operations</span>
@@ -494,20 +512,27 @@ export default function Shell({
             )}
           </div>
 
-          {!railCollapsed && (
-            <div className="mt-auto border-t border-[var(--border)] p-3">
-              <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-page)] p-3">
+          {!railCollapsed && activeProject && (
+            <div className="atlas-project-meta mt-auto border-t border-[var(--border)] p-3">
+              <div className="px-2 py-1.5">
                 <div className="flex items-center justify-between text-xs font-medium text-[var(--text-primary)]">
-                  <span className="truncate">
-                    {activeProject?.name ?? 'No project selected'}
-                  </span>
-                  <StatusDot tone={intelligence?.graph?.nodes?.length ? 'good' : 'muted'} />
+                  <span className="truncate">{activeProject.name}</span>
                 </div>
-                <div className="mt-1 font-mono text-[10.5px] text-[var(--text-muted)]">
-                  {intelligence && intelligence.files > 0
-                    ? `${intelligence.files} files · ${intelligence.graph?.nodes?.length ?? 0} nodes`
-                    : 'Awaiting repository import'}
-                </div>
+                {intelligence && intelligence.files > 0 && (
+                  <div className="mt-1 font-mono text-[10.5px] text-[var(--text-muted)]">
+                    {intelligence.files} files &middot; {intelligence.graph?.nodes?.length ?? 0} nodes
+                  </div>
+                )}
+                {currentImport && (
+                  <div className="mt-2 border-t border-[var(--border)] pt-2 font-mono text-[10px] text-[var(--text-muted)]">
+                    <div className="truncate" title={currentImport.source ?? currentImport.kind}>
+                      {currentImport.source ?? currentImport.kind}
+                    </div>
+                    <div className={currentImport.status === 'quarantined' ? 'text-[var(--warn)]' : undefined}>
+                      {currentImport.status} · {currentImport.id.slice(0, 8)}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -519,13 +544,25 @@ export default function Shell({
             className="fixed inset-0 top-14 z-40 bg-black/60 backdrop-blur-sm lg:hidden"
             onClick={() => setMobileMenuOpen(false)}
           >
-            <div
-              className="h-full w-72 overflow-y-auto border-r border-[var(--border)] bg-[var(--surface-main)] p-4"
+            <nav
+              id="atlas-mobile-workspace-nav"
+              aria-label="Mobile workspace navigation"
+              className="atlas-glass h-full w-72 overflow-y-auto border-r border-[var(--glass-border)] p-4"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="mb-2 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                Platform
-              </div>
+              {projects.length > 0 && (
+                <>
+                  <label className="field-label mb-1 block" htmlFor="atlas-mobile-project">Active project</label>
+                  <select
+                    id="atlas-mobile-project"
+                    value={activeProjectId ?? ''}
+                    onChange={(event) => void selectProject(event.target.value)}
+                    className="input mb-3"
+                  >
+                    {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+                  </select>
+                </>
+              )}
               <div className="space-y-0.5">
                 {PRIMARY_NAV.map((item) => {
                   const Icon = item.icon;
@@ -534,6 +571,7 @@ export default function Shell({
                     <button
                       key={item.key}
                       type="button"
+                      aria-current={active ? "page" : undefined}
                       onClick={() => {
                         onNavigate(item.key);
                         setMobileMenuOpen(false);
@@ -578,13 +616,13 @@ export default function Shell({
                   );
                 })}
               </div>
-            </div>
+            </nav>
           </div>
         )}
 
         {/* Collapsible Project File Sidebar */}
         {explorerOpen && importTree.length > 0 && view !== 'code_explorer' && (
-          <aside className="hidden w-[248px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)] xl:flex">
+          <aside aria-label="Imported file tree" className="hidden w-[248px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)] xl:flex">
             <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-2.5">
               <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 Imported Tree
@@ -616,8 +654,8 @@ export default function Shell({
 
         {/* Main Workspace */}
         <main
-          className={`min-w-0 flex-1 overflow-y-auto ${
-            view === 'architecture' ? 'p-0' : 'px-4 py-6 sm:px-7 sm:py-7'
+          className={`atlas-workspace-main min-w-0 flex-1 overflow-y-auto ${
+            view === 'architecture' ? 'overflow-hidden p-0' : 'px-4 py-6 sm:px-7 sm:py-7'
           }`}
         >
           {children}
@@ -628,7 +666,7 @@ export default function Shell({
       {notice && (
         <div
           role="alert"
-          className="fixed bottom-4 right-4 z-50 flex max-w-md items-center gap-3 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-overlay)] px-4 py-3 text-xs text-[var(--text-primary)] shadow-[var(--shadow-overlay)]"
+          className="fixed bottom-4 right-4 z-50 flex max-w-[calc(100%-32px)] sm:max-w-md items-center gap-3 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-overlay)] px-4 py-3 text-xs text-[var(--text-primary)] shadow-[var(--shadow-overlay)]"
         >
           <StatusDot tone={notice.kind === 'ok' ? 'good' : notice.kind === 'err' ? 'bad' : 'warn'} />
           <span className="flex-1 leading-relaxed">{notice.text}</span>
@@ -642,12 +680,6 @@ export default function Shell({
           </button>
         </div>
       )}
-
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        onNavigate={onNavigate}
-      />
     </div>
   );
 }

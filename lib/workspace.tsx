@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
-import { api, errorMessage, type RunAction } from './api';
+import { ApiError, api, errorMessage, resolveSupabaseAuth, type RunAction } from './api';
 import type {
   AIReviewResponse,
   AnalysisStageState,
@@ -50,6 +50,7 @@ import type {
 
 const CLIENT_KEY = 'reporx.client_id';
 const TOKEN_KEY = 'reporx.token';
+const REFRESH_TOKEN_KEY = 'reporx.refresh_token';
 const ACTIVE_PROJECT_KEY = 'reporx.active_project_id';
 
 function readStorage(key: string): string | null {
@@ -110,6 +111,8 @@ interface WorkspaceState {
   selectedNodeId: string | null;
   selectedFilePath: string | null;
   selectedFileLine: number | null;
+  selectedFileImportId: string | null;
+  aiInsightsResult: { projectId: string; question: string; response: AIReviewResponse } | null;
   runs: Run[];
   activeRunId: string | null;
   activeRun: Run | null;
@@ -151,8 +154,8 @@ interface WorkspaceActions {
   uploadZipArchive: (file: File) => Promise<boolean>;
   dismissAnalysis: () => void;
   setSelectedNodeId: (nodeId: string | null) => void;
-  openCodeFile: (path: string, line?: number | null) => void;
-  readFileContent: (path: string) => Promise<ImportFileResponse>;
+  openCodeFile: (path: string, line?: number | null, importId?: string | null) => void;
+  readFileContent: (path: string, importId?: string | null) => Promise<ImportFileResponse>;
   askAiInsights: (question: string, providerMode?: string) => Promise<AIReviewResponse>;
   loadSbom: () => Promise<SbomReport | null>;
   generateSpec: (brief: string, template?: string | null) => Promise<void>;
@@ -292,6 +295,8 @@ const initialState: WorkspaceState = {
   selectedNodeId: null,
   selectedFilePath: null,
   selectedFileLine: null,
+  selectedFileImportId: null,
+  aiInsightsResult: null,
   runs: [],
   activeRunId: null,
   activeRun: null,
@@ -328,6 +333,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const fail = useCallback(
     (error: unknown) => {
+      if (error instanceof ApiError && error.status === 401) {
+        writeStorage(TOKEN_KEY, null);
+        writeStorage(REFRESH_TOKEN_KEY, null);
+        writeStorage(ACTIVE_PROJECT_KEY, null);
+        setState((prev) => ({
+          ...initialState,
+          status: 'ready',
+          mode: 'auth',
+          meta: prev.meta,
+          health: prev.health,
+          error: 'Your session expired or was rejected (401). Please sign in again.',
+        }));
+        return;
+      }
       patch({ notice: { kind: 'err', text: errorMessage(error) }, busy: null });
     },
     [patch],
@@ -418,40 +437,44 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const loadWorkspace = useCallback(
     async (token: string, meta: MetaConfig) => {
-      patch({ tenant: await api.tenant(token) });
-
       if (!meta.features.database) {
-        await loadPolicyFor(token);
+        const [tenant] = await Promise.all([api.tenant(token), loadPolicyFor(token).catch(() => null)]);
+        patch({ tenant });
         return;
       }
 
-      const projects = await api.projects(token);
+      const [tenant, projects] = await Promise.all([api.tenant(token), api.projects(token)]);
       const storedProjectId = readStorage(ACTIVE_PROJECT_KEY);
       const preferredId =
         (storedProjectId && projects.some((p) => p.id === storedProjectId)
           ? storedProjectId
           : projects[0]?.id) ?? null;
-      patch({ projects, activeProjectId: preferredId });
+      patch({ tenant, projects, activeProjectId: preferredId });
       if (preferredId) writeStorage(ACTIVE_PROJECT_KEY, preferredId);
 
-      if (preferredId) {
-        const [spec, runs] = await Promise.all([
-          api.spec(token, preferredId).catch(() => null),
-          api.runs(token, preferredId).catch(() => [] as Run[]),
-        ]);
-        patch({ spec, runs });
-        if (runs[0]) {
-          await loadRun(token, runs[0].id).catch(() => null);
-        }
-        await loadProjectIntelligenceBundle(token, preferredId).catch(() => null);
-      }
-
-      await Promise.allSettled([
+      // Load secondary telemetry in the background so workspace interactive shell renders promptly.
+      void Promise.allSettled([
         loadProvidersFor(token),
         loadApisFor(token),
         loadUsageFor(token),
         loadPolicyFor(token),
       ]);
+
+      if (preferredId) {
+        const [, intelResult] = await Promise.allSettled([
+          Promise.all([
+            api.spec(token, preferredId).catch(() => null),
+            api.runs(token, preferredId).catch(() => [] as Run[]),
+          ]).then(async ([spec, runs]) => {
+            patch({ spec, runs });
+            if (runs[0]) {
+              await loadRun(token, runs[0].id).catch(() => null);
+            }
+          }),
+          loadProjectIntelligenceBundle(token, preferredId).catch(() => null),
+        ]);
+        void intelResult;
+      }
     },
     [
       loadApisFor,
@@ -470,7 +493,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const [meta, health] = await Promise.all([api.meta(), api.health()]);
       patch({ meta, health });
 
-      const stored = readStorage(TOKEN_KEY);
+      let stored = readStorage(TOKEN_KEY);
       if (stored) {
         try {
           const user = await api.me(stored);
@@ -479,7 +502,42 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           patch({ status: 'ready', mode: meta.features.database ? 'db' : 'preview' });
           return;
         } catch {
+          const refresh = readStorage(REFRESH_TOKEN_KEY);
+          const supa = resolveSupabaseAuth(meta.auth, meta.demo_mode);
+          if (supa.configured && refresh && supa.url && supa.anonKey) {
+            try {
+              const refreshRes = await fetch(
+                `${supa.url}/auth/v1/token?grant_type=refresh_token`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', apikey: supa.anonKey },
+                  body: JSON.stringify({ refresh_token: refresh }),
+                },
+              );
+              if (refreshRes.ok) {
+                const refreshed = (await refreshRes.json()) as {
+                  access_token?: string;
+                  refresh_token?: string;
+                };
+                if (refreshed.access_token) {
+                  stored = refreshed.access_token;
+                  writeStorage(TOKEN_KEY, refreshed.access_token);
+                  if (refreshed.refresh_token) {
+                    writeStorage(REFRESH_TOKEN_KEY, refreshed.refresh_token);
+                  }
+                  const user = await api.me(stored);
+                  patch({ token: stored, user });
+                  await loadWorkspace(stored, meta);
+                  patch({ status: 'ready', mode: meta.features.database ? 'db' : 'preview' });
+                  return;
+                }
+              }
+            } catch {
+              // Refresh failed; fall through to re-auth.
+            }
+          }
           writeStorage(TOKEN_KEY, null);
+          writeStorage(REFRESH_TOKEN_KEY, null);
           writeStorage(ACTIVE_PROJECT_KEY, null);
         }
       }
@@ -534,8 +592,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const openCodeFile = useCallback(
-    (path: string, line?: number | null) => {
-      patch({ selectedFilePath: path, selectedFileLine: line ?? null });
+    (path: string, line?: number | null, importId?: string | null) => {
+      patch({
+        selectedFilePath: path,
+        selectedFileLine: line ?? null,
+        selectedFileImportId: importId ?? null,
+      });
     },
     [patch],
   );
@@ -613,7 +675,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(() => {
+    const supa = resolveSupabaseAuth(state.meta?.auth, state.meta?.demo_mode);
+    if (supa.configured && supa.url && supa.anonKey && state.token) {
+      void fetch(`${supa.url}/auth/v1/logout`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${state.token}`,
+          apikey: supa.anonKey,
+        },
+      }).catch(() => {});
+    }
     writeStorage(TOKEN_KEY, null);
+    writeStorage(REFRESH_TOKEN_KEY, null);
     writeStorage(ACTIVE_PROJECT_KEY, null);
     patch({
       ...initialState,
@@ -622,11 +695,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       meta: state.meta,
       health: state.health,
     });
-  }, [patch, state.health, state.meta]);
+  }, [patch, state.health, state.meta, state.token]);
 
   const resetDemo = useCallback(() => {
     writeStorage(CLIENT_KEY, null);
     writeStorage(TOKEN_KEY, null);
+    writeStorage(REFRESH_TOKEN_KEY, null);
     writeStorage(ACTIVE_PROJECT_KEY, null);
     window.location.reload();
   }, []);
@@ -684,6 +758,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         patch({
           projects,
           activeProjectId: nextActive,
+          activeProject: wasActive ? (projects[0] ?? null) : state.activeProject,
+          analysisState: wasActive ? null : state.analysisState,
           intelligence: wasActive ? null : state.intelligence,
           imports: wasActive ? [] : state.imports,
           importTree: wasActive ? [] : state.importTree,
@@ -701,7 +777,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [
       fail,
       patch,
+      state.activeProject,
       state.activeProjectId,
+      state.analysisState,
       state.imports,
       state.importTree,
       state.intelligence,
@@ -725,6 +803,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         sbom: null,
         selectedNodeId: null,
         selectedFilePath: null,
+        selectedFileLine: null,
+        selectedFileImportId: null,
+        aiInsightsResult: null,
         spec: null,
         specChecks: null,
         runs: [],
@@ -943,13 +1024,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const dismissAnalysis = useCallback(() => patch({ analysisState: null }), [patch]);
 
   const readFileContent = useCallback(
-    async (path: string): Promise<ImportFileResponse> => {
-      if (!state.token || !state.activeImportId) {
+    async (path: string, importIdOverride?: string | null): Promise<ImportFileResponse> => {
+      const targetImportId = importIdOverride ?? state.selectedFileImportId ?? state.activeImportId;
+      if (!state.token || !targetImportId) {
         throw new Error('No active imported repository to read source files from.');
       }
-      return api.getImportFile(state.token, state.activeImportId, path);
+      return api.getImportFile(state.token, targetImportId, path);
     },
-    [state.activeImportId, state.token],
+    [state.activeImportId, state.selectedFileImportId, state.token],
   );
 
   const askAiInsights = useCallback(
@@ -957,12 +1039,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!state.token || !state.activeProjectId) {
         throw new Error('Select or import a project before running AI insights.');
       }
-      return api.aiReview(state.token, state.activeProjectId, {
+      const res = await api.aiReview(state.token, state.activeProjectId, {
         question,
         provider_mode: providerMode,
       });
+      patch({
+        aiInsightsResult: {
+          projectId: state.activeProjectId,
+          question,
+          response: res,
+        },
+      });
+      return res;
     },
-    [state.activeProjectId, state.token],
+    [patch, state.activeProjectId, state.token],
   );
 
   const loadSbom = useCallback(async (): Promise<SbomReport | null> => {

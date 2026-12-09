@@ -1,0 +1,14 @@
+﻿# Caddy reverse proxy for RepoRx (VM host)
+# Replace {$REPORX_DOMAIN} via environment/.env on host, or edit explicitly.
+
+{$REPORX_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy app:8000
+
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy strict-origin-when-cross-origin
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    }
+}

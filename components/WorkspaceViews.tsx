@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useWorkspace } from '../lib/workspace';
-import { api } from '../lib/api';
+import { api, downloadAuthorizedFile, errorMessage } from '../lib/api';
 import { Badge, Button, Panel, StatusDot, ViewHead, formatDate } from './ui';
 
 function useTokenProject() {
@@ -23,7 +23,7 @@ export function OverviewView() {
     <ViewHead code="Overview" title="Project Overview" description="Real project state, static intelligence summary, and scan evidence." />
     <div className="grid2">
       <Panel title="Project">
-        <p><strong>{w.activeProject?.name || 'No project selected'}</strong></p>
+        {w.activeProject && <p><strong>{w.activeProject.name}</strong></p>}
         <p className="muted small">ID: {projectId || '—'}</p>
         <p className="muted small">Imports: {(w.imports || []).length} · Runs: {(w.runs || []).length}</p>
         <p className="muted small" style={{ marginTop: 8 }}>Use Home / Import to bring in a GitHub repo or ZIP archive, then explore the System Map and Code Explorer.</p>
@@ -84,7 +84,7 @@ export function ArchitectureView() {
   };
   return <div className="view">
     <ViewHead code="02" title="Architecture" description="Static architecture extracted from imported code (AST/heuristics). Inferred relationships are labeled. Click a node for drill-down." />
-    {!projectId && <Panel title="No project selected"><p className="muted">Select a project first.</p></Panel>}
+    {!projectId && <Panel title="Select a project"><p className="muted">Open Home / Import to select or import a repository.</p></Panel>}
     {err && <Panel title="Error"><pre className="code-block">{err}</pre></Panel>}
     {data && <>
       <div className="grid2">
@@ -135,6 +135,7 @@ export function HistoryView() {
   const { token, projectId, w } = useTokenProject();
   const [scans, setScans] = useState<any[]>([]);
   const [cmp, setCmp] = useState<any>(null);
+  const [exportErr, setExportErr] = useState<string | null>(null);
   useEffect(() => {
     const runId = w.activeRun?.id;
     if (token && runId) { api.getScanHistory(token, runId).then(setScans).catch(()=>{}); api.compareScans(token, runId).then(setCmp).catch(()=>{}); }
@@ -162,11 +163,12 @@ export function HistoryView() {
     <Panel title="Reports / exports">
       <p className="muted small">Exports are evidence-based. HTML/JSON/PDF report endpoints return real scan data; PDF requires reportlab on the server (otherwise API returns an honest 503).</p>
       <div className="actions" style={{marginTop:10, flexWrap:'wrap'}}>
-        {w.activeRun?.id && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${w.activeRun.id}/report?format=html`} target="_blank" rel="noreferrer">Report HTML</a>}
-        {w.activeRun?.id && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${w.activeRun.id}/report?format=json`} target="_blank" rel="noreferrer">Report JSON</a>}
-        {w.activeRun?.id && <a className="btn btn-subtle btn-sm" href={`${(process.env.NEXT_PUBLIC_API_URL ?? '')}/api/runs/${w.activeRun.id}/security/findings/export?format=sarif`} target="_blank" rel="noreferrer">Findings SARIF</a>}
-        {projectId && token && <span className="muted small">SBOM: <span className="mono">/api/projects/{projectId}/sbom</span> (auth)</span>}
+        {w.activeRun?.id && <Button size="sm" variant="subtle" onClick={() => { setExportErr(null); void downloadAuthorizedFile(token, `/runs/${w.activeRun.id}/report?format=html`, `report-${w.activeRun.id.slice(0,8)}.html`).catch((e:unknown)=>setExportErr(errorMessage(e))); }}>Report HTML</Button>}
+        {w.activeRun?.id && <Button size="sm" variant="subtle" onClick={() => { setExportErr(null); void downloadAuthorizedFile(token, `/runs/${w.activeRun.id}/report?format=json`, `report-${w.activeRun.id.slice(0,8)}.json`).catch((e:unknown)=>setExportErr(errorMessage(e))); }}>Report JSON</Button>}
+        {w.activeRun?.id && <Button size="sm" variant="subtle" onClick={() => { setExportErr(null); void downloadAuthorizedFile(token, `/runs/${w.activeRun.id}/security/findings/export?format=sarif`, `findings-${w.activeRun.id.slice(0,8)}.sarif.json`).catch((e:unknown)=>setExportErr(errorMessage(e))); }}>Findings SARIF</Button>}
+        {projectId && token && <Button size="sm" variant="subtle" onClick={() => { setExportErr(null); void downloadAuthorizedFile(token, `/projects/${projectId}/sbom`, `sbom-${projectId.slice(0,8)}.json`).catch((e:unknown)=>setExportErr(errorMessage(e))); }}>Download SBOM</Button>}
       </div>
+      {exportErr && <p className="inline-error" style={{marginTop:10}}>{exportErr}</p>}
     </Panel>
   </div>;
 }

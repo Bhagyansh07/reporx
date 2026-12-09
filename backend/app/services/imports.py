@@ -7,15 +7,19 @@ See `brain/06_INGESTION_SPEC.md` for the rules enforced here.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
+import json
 import re
+import shutil
 import stat
 import tempfile
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 from uuid import UUID, uuid4
 
 import httpx
@@ -99,27 +103,37 @@ class PreparedFile:
 
 def parse_github_url(url: str) -> tuple[str, str, str | None]:
     """Return `(owner, repo, ref)` for a github.com URL, or raise ImportRejected."""
-    parsed = urlparse(url.strip())
+    try:
+        parsed = urlparse(url.strip())
+        port = parsed.port
+    except ValueError as exc:
+        raise ImportRejected("That GitHub URL is not valid.") from exc
     if parsed.scheme not in {"https", "http"}:
         raise ImportRejected("GitHub import needs a full https://github.com/... URL.")
     if parsed.username or parsed.password:
         raise ImportRejected("This URL contains credentials. Remove them and try again.")
     if (parsed.hostname or "").lower() != "github.com":
         raise ImportRejected("Only github.com URLs are allowed for GitHub import.")
-    if parsed.port is not None:
+    if port is not None:
         raise ImportRejected("Only the default GitHub port is allowed.")
     parts = [part for part in parsed.path.split("/") if part]
     if len(parts) < 2:
         raise ImportRejected("The URL must include an owner and a repository.")
     owner, repo = parts[0], parts[1].removesuffix(".git")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", owner) or not re.fullmatch(r"[A-Za-z0-9_.-]+", repo):
+    if any(
+        name in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in (owner, repo)
+    ):
         raise ImportRejected("That GitHub owner or repository name is not valid.")
     ref: str | None = None
     if len(parts) > 2:
         if len(parts) < 4 or parts[2] != "tree":
             raise ImportRejected("Use https://github.com/owner/repo or .../tree/<ref>.")
-        ref = "/".join(parts[3:])
+        ref = unquote("/".join(parts[3:]))
     return owner, repo, ref
+
+
+_NONPORTABLE_PATH = re.compile(r'^[ ]*$|[\x00-\x1f\x7f<>:"|?*]|[. ]$')
+_WINDOWS_DEVICE_NAME = re.compile(r"^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)", re.I)
 
 
 def _normalize_entry(name: str) -> tuple[str, ...] | None:
@@ -136,7 +150,9 @@ def _normalize_entry(name: str) -> tuple[str, ...] | None:
         raise ImportRejected(
             "This archive contains a path outside the project folder. Import blocked."
         )
-    if any(part in IGNORED_DIRS for part in parts):
+    if any(_NONPORTABLE_PATH.search(part) or _WINDOWS_DEVICE_NAME.match(part) for part in parts):
+        raise ImportRejected("This archive contains a nonportable file path. Import blocked.")
+    if any(part.lower() in IGNORED_DIRS for part in parts):
         return None
     if len(parts) > MAX_DEPTH:
         raise ImportRejected("This archive nests folders too deeply. Import blocked.")
@@ -156,46 +172,30 @@ def _entry_is_unsafe(info: zipfile.ZipInfo) -> bool:
 def extract_zip(data: bytes, *, strip_single_root: bool = False) -> list[ExtractedFile]:
     """Safe ZIP extraction. Raises ImportRejected, never writes to disk."""
     if len(data) > MAX_ZIP_BYTES:
-        raise ImportRejected("This archive is larger than the 25MB demo limit.")
+        raise ImportRejected("This archive is larger than the 25MB limit.")
     try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as exc:
-        raise ImportRejected("This upload is not a valid ZIP archive.") from exc
-
-    with archive:
-        infos = archive.infolist()
-        if len(infos) > MAX_ENTRIES + 100:  # directories also count toward the cap
-            raise ImportRejected("This archive contains more than 500 entries. Import blocked.")
-        files: list[ExtractedFile] = []
-        total = 0
-        for info in infos:
-            if info.is_dir():
-                _normalize_entry(info.filename)
-                continue
-            if info.flag_bits & 0x1:
-                raise ImportRejected("Encrypted archives are not supported.")
-            if _entry_is_unsafe(info):
-                raise ImportRejected("This archive contains a link or device file. Import blocked.")
-            parts = _normalize_entry(info.filename)
-            if parts is None:
-                continue
-            if info.file_size > MAX_FILE_BYTES:
-                raise ImportRejected("This archive contains a file larger than the 10MB limit.")
-            with archive.open(info) as handle:
-                content = handle.read(MAX_FILE_BYTES + 1)
-            if len(content) > MAX_FILE_BYTES:
-                raise ImportRejected("This archive contains a file larger than the 10MB limit.")
-            total += len(content)
-            if total > MAX_TOTAL_BYTES:
-                raise ImportRejected("This archive expands beyond the demo limit. Import blocked.")
-            files.append(ExtractedFile(path="/".join(parts), content=content))
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = _validate_zip_entries(archive, len(data))
+            files = []
+            for path, info in entries:
+                with archive.open(info) as handle:
+                    content = handle.read(info.file_size + 1)
+                if len(content) != info.file_size:
+                    raise ImportRejected("An archive member has an invalid size.")
+                files.append(ExtractedFile(path=path, content=content))
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        EOFError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        zlib.error,
+    ) as exc:
+        raise ImportRejected("This upload is not a valid or supported ZIP archive.") from exc
 
     if not files:
         raise ImportRejected("This archive has no readable files.")
-    if len(files) > MAX_FILES:
-        raise ImportRejected("This archive contains more than 500 files. Import blocked.")
-    if data and total > len(data) * EXPANSION_RATIO:
-        raise ImportRejected("This archive expands too much to be safe. Import blocked.")
 
     if strip_single_root:
         roots = {item.path.split("/", 1)[0] for item in files}
@@ -207,13 +207,60 @@ def extract_zip(data: bytes, *, strip_single_root: bool = False) -> list[Extract
     return files
 
 
+def _validate_zip_entries(
+    archive: zipfile.ZipFile, archive_size: int
+) -> list[tuple[str, zipfile.ZipInfo]]:
+    infos = archive.infolist()
+    if len(infos) > MAX_ENTRIES:
+        raise ImportRejected("This archive contains more than 500 entries. Import blocked.")
+
+    names: dict[tuple[str, ...], tuple[str, ...]] = {}
+    files: set[tuple[str, ...]] = set()
+    directories: set[tuple[str, ...]] = set()
+    entries: list[tuple[str, zipfile.ZipInfo]] = []
+    total = 0
+    for info in infos:
+        if info.flag_bits & 0x1:
+            raise ImportRejected("Encrypted archives are not supported.")
+        if _entry_is_unsafe(info):
+            raise ImportRejected("This archive contains a link or device file. Import blocked.")
+        parts = _normalize_entry(info.orig_filename)
+        if parts is None:
+            continue
+
+        key = tuple(part.casefold() for part in parts)
+        for depth in range(1, len(parts) + 1):
+            if names.setdefault(key[:depth], parts[:depth]) != parts[:depth]:
+                raise ImportRejected(
+                    "This archive contains conflicting file paths. Import blocked."
+                )
+        parents = {key[:depth] for depth in range(1, len(key))}
+        if key in files or parents & files or (key in directories and not info.is_dir()):
+            raise ImportRejected("This archive contains conflicting file paths. Import blocked.")
+        directories.update(parents)
+        if info.is_dir():
+            directories.add(key)
+            continue
+        files.add(key)
+        if info.file_size > MAX_FILE_BYTES:
+            raise ImportRejected("This archive contains a file larger than the 10MB limit.")
+        total += info.file_size
+        entries.append(("/".join(parts), info))
+
+    if len(entries) > MAX_FILES:
+        raise ImportRejected("This archive contains more than 500 files. Import blocked.")
+    if total > MAX_TOTAL_BYTES:
+        raise ImportRejected("This archive expands beyond the size limit. Import blocked.")
+    if total > archive_size * EXPANSION_RATIO:
+        raise ImportRejected("This archive expands too much to be safe. Import blocked.")
+    return sorted(entries, key=lambda entry: entry[0])
+
+
 def _decode_text(content: bytes) -> str | None:
     if b"\x00" in content[:8192]:
         return None
-    try:
-        return content.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+    # Keep byte offsets and preserve undecodable data around ASCII secrets.
+    return content.decode("utf-8", errors="surrogateescape")
 
 
 def _scan_taint(path: str, text: str) -> list[dict[str, object]]:
@@ -221,11 +268,15 @@ def _scan_taint(path: str, text: str) -> list[dict[str, object]]:
         return []
     findings: list[dict[str, object]] = []
     for rule, pattern in _TAINT_RULES:
+        current_line = 1
+        previous_offset = 0
         for match in pattern.finditer(text):
+            current_line += text.count("\n", previous_offset, match.start())
+            previous_offset = match.start()
             findings.append(
                 {
                     "path": path,
-                    "line": text.count("\n", 0, match.start()) + 1,
+                    "line": current_line,
                     "rule": rule,
                 }
             )
@@ -233,28 +284,25 @@ def _scan_taint(path: str, text: str) -> list[dict[str, object]]:
 
 
 def prepare_files(files: list[ExtractedFile]) -> tuple[list[PreparedFile], int, int, list]:
-    """Dedupe, secret-scan/redact, taint-scan. Returns files + counts + findings."""
+    """Keep every source path and return redacted files with path-specific evidence."""
     prepared: list[PreparedFile] = []
-    seen: set[str] = set()
     secret_findings: list[dict[str, object]] = []
     taint_findings: list[dict[str, object]] = []
     scanned = 0
 
-    for item in files:
-        digest = hashlib.sha256(item.content).hexdigest()
-        if digest in seen:
-            continue
-        seen.add(digest)
+    for item in sorted(files, key=lambda entry: entry.path):
         content = item.content
         text = _decode_text(content)
         if text is not None and scanned < SCAN_TEXT_FILES:
             scanned += 1
-            hits = scan_secrets(text)
+            hits = scan_secrets(text, source_path=item.path)
             if hits:
                 secret_findings.extend(
                     {"path": item.path, "line": line, "rule": rule} for line, rule in hits
                 )
-                content = redact(text).encode("utf-8")
+                content = redact(text, source_path=item.path).encode(
+                    "utf-8", errors="surrogateescape"
+                )
             taint_findings.extend(_scan_taint(item.path, text))
         prepared.append(
             PreparedFile(
@@ -296,8 +344,6 @@ def import_dir(tenant_id: UUID, import_id: UUID) -> Path:
 
 
 def remove_import_files(tenant_id: UUID, import_id: UUID) -> None:
-    import shutil
-
     target = import_dir(tenant_id, import_id)
     shutil.rmtree(target, ignore_errors=True)
 
@@ -305,16 +351,23 @@ def remove_import_files(tenant_id: UUID, import_id: UUID) -> None:
 def _write_tree(tenant_id: UUID, import_id: UUID, files: list[PreparedFile]) -> None:
     root = import_dir(tenant_id, import_id)
     root.mkdir(parents=True, exist_ok=False)
-    base = root.resolve()
-    for item in files:
-        target = root.joinpath(*PurePosixPath(item.path).parts)
-        resolved = target.resolve()
-        if not resolved.is_relative_to(base):
-            raise ImportRejected(
-                "This archive contains a path outside the project folder. Import blocked."
-            )
-        resolved.parent.mkdir(parents=True, exist_ok=True)
-        resolved.write_bytes(item.content)
+    written = False
+    try:
+        base = root.resolve()
+        for item in files:
+            target = root.joinpath(*PurePosixPath(item.path).parts)
+            resolved = target.resolve()
+            if not resolved.is_relative_to(base):
+                raise ImportRejected(
+                    "This archive contains a path outside the project folder. Import blocked."
+                )
+            resolved.parent.mkdir(parents=True, exist_ok=True)
+            with resolved.open("xb") as handle:
+                handle.write(item.content)
+        written = True
+    finally:
+        if not written:
+            remove_import_files(tenant_id, import_id)
 
 
 async def _save_import(
@@ -332,12 +385,16 @@ async def _save_import(
     findings: list,
 ) -> ProjectImport:
     status = "quarantined" if taint_count else "ready"
+    manifest = [{"path": item.path, "size": item.size, "sha256": item.sha256} for item in prepared]
+    snapshot_sha256 = hashlib.sha256(
+        json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
     record = ProjectImport(
         id=import_id,
         tenant_id=tenant_id,
         project_id=project_id,
         kind=kind,
-        source=source,
+        source=redact(source),
         ref=ref,
         file_count=len(prepared),
         total_bytes=sum(item.size for item in prepared),
@@ -347,15 +404,63 @@ async def _save_import(
         status=status,
         meta={
             "root": str(import_id),
-            "files": [
-                {"path": item.path, "size": item.size, "sha256": item.sha256} for item in prepared
-            ],
+            "files": manifest,
+            "snapshot_sha256": snapshot_sha256,
             "findings": findings,
         },
     )
     session.add(record)
     await session.flush()
     return record
+
+
+def _prepare_archive(
+    data: bytes, strip_single_root: bool
+) -> tuple[list[PreparedFile], int, int, list]:
+    return prepare_files(extract_zip(data, strip_single_root=strip_single_root))
+
+
+async def _import_archive(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    project_id: UUID,
+    kind: str,
+    source: str,
+    ref: str | None,
+    data: bytes,
+) -> ProjectImport:
+    import_id = uuid4()
+    try:
+        prepared, secret_count, taint_count, findings = await asyncio.to_thread(
+            _prepare_archive, data, kind == "github"
+        )
+        _write_tree(tenant_id, import_id, prepared)
+    except ImportRejected as exc:
+        raise ApiError("IMPORT_REJECTED", str(exc), 400) from exc
+    except OSError as exc:
+        raise ApiError("SERVICE_UNAVAILABLE", "Imported source could not be stored.", 503) from exc
+
+    saved = False
+    try:
+        record = await _save_import(
+            session,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            import_id=import_id,
+            kind=kind,
+            source=source,
+            ref=ref,
+            prepared=prepared,
+            secret_count=secret_count,
+            taint_count=taint_count,
+            findings=findings,
+        )
+        saved = True
+        return record
+    finally:
+        if not saved:
+            remove_import_files(tenant_id, import_id)
 
 
 async def create_zip_import(
@@ -367,53 +472,43 @@ async def create_zip_import(
     data: bytes,
 ) -> ProjectImport:
     await get_project(session, tenant_id=tenant_id, project_id=project_id)
-    try:
-        extracted = extract_zip(data)
-    except ImportRejected as exc:
-        raise ApiError("IMPORT_REJECTED", str(exc), 400) from exc
-
-    prepared, secret_count, taint_count, findings = prepare_files(extracted)
-    import_id = uuid4()
-    try:
-        _write_tree(tenant_id, import_id, prepared)
-    except ImportRejected as exc:
-        raise ApiError("IMPORT_REJECTED", str(exc), 400) from exc
-    return await _save_import(
+    return await _import_archive(
         session,
         tenant_id=tenant_id,
         project_id=project_id,
-        import_id=import_id,
         kind="zip",
         source=source,
         ref=None,
-        prepared=prepared,
-        secret_count=secret_count,
-        taint_count=taint_count,
-        findings=findings,
+        data=data,
     )
 
 
 async def _download_github_zip(owner: str, repo: str, ref: str | None) -> bytes:
-    settings = get_settings()
     url = f"https://api.github.com/repos/{owner}/{repo}/zipball"
     if ref:
-        url = f"{url}/{ref}"
+        if any(part in {"", ".", ".."} for part in ref.split("/")):
+            raise ImportRejected("That GitHub branch or tag is not valid.")
+        url = f"{url}/{quote(ref, safe='')}"
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "RepoRx/1.0"}
-    if settings.github_token:
-        headers["Authorization"] = f"Bearer {settings.github_token}"
+    # Imports are public. Integration credentials must never grant an importer
+    # access to repositories private to the service account.
     try:
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
             async with client.stream("GET", url, headers=headers) as response:
-                if response.status_code in {401, 403, 404}:
+                if response.status_code in {401, 404}:
                     raise ImportRejected("This repository is private or does not exist.")
-                if response.status_code >= 400:
-                    raise ImportRejected("GitHub could not serve this repository right now.")
+                if not response.is_success:
+                    raise ApiError(
+                        "SERVICE_UNAVAILABLE",
+                        "GitHub could not serve this repository right now.",
+                        503,
+                    )
                 chunks: list[bytes] = []
                 total = 0
                 async for chunk in response.aiter_bytes():
                     total += len(chunk)
                     if total > MAX_ZIP_BYTES:
-                        raise ImportRejected("This repository is larger than the 25MB demo limit.")
+                        raise ImportRejected("This repository is larger than the 25MB limit.")
                     chunks.append(chunk)
                 return b"".join(chunks)
     except httpx.HTTPError as exc:
@@ -435,28 +530,17 @@ async def create_github_import(
         owner, repo, url_ref = parse_github_url(url)
         chosen_ref = (ref or url_ref or "").strip() or None
         data = await _download_github_zip(owner, repo, chosen_ref)
-        extracted = extract_zip(data, strip_single_root=True)
     except ImportRejected as exc:
         raise ApiError("IMPORT_REJECTED", str(exc), 400) from exc
 
-    prepared, secret_count, taint_count, findings = prepare_files(extracted)
-    import_id = uuid4()
-    try:
-        _write_tree(tenant_id, import_id, prepared)
-    except ImportRejected as exc:
-        raise ApiError("IMPORT_REJECTED", str(exc), 400) from exc
-    return await _save_import(
+    return await _import_archive(
         session,
         tenant_id=tenant_id,
         project_id=project_id,
-        import_id=import_id,
         kind="github",
         source=f"https://github.com/{owner}/{repo}",
         ref=chosen_ref,
-        prepared=prepared,
-        secret_count=secret_count,
-        taint_count=taint_count,
-        findings=findings,
+        data=data,
     )
 
 
@@ -466,7 +550,7 @@ async def latest_import(
     result = await session.execute(
         select(ProjectImport)
         .where(ProjectImport.tenant_id == tenant_id, ProjectImport.project_id == project_id)
-        .order_by(ProjectImport.created_at.desc())
+        .order_by(ProjectImport.created_at.desc(), ProjectImport.id.desc())
         .limit(1)
     )
     return result.scalar_one_or_none()
@@ -482,7 +566,7 @@ async def list_imports(
             ProjectImport.project_id == project_id,
             ProjectImport.tenant_id == tenant_id,
         )
-        .order_by(ProjectImport.created_at.desc())
+        .order_by(ProjectImport.created_at.desc(), ProjectImport.id.desc())
     )
     return list(result.scalars().all())
 

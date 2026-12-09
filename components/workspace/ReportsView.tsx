@@ -10,11 +10,9 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import {
-  API_BASE,
   api,
-  exportFindingsUrl,
-  exportRunReportUrl,
-  sbomUrl,
+  downloadAuthorizedFile,
+  errorMessage,
 } from '../../lib/api';
 import type { ViewKey } from '../../lib/types';
 import { useWorkspace } from '../../lib/workspace';
@@ -48,6 +46,20 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
 
   const [scans, setScans] = useState<Array<Record<string, unknown>>>([]);
   const [sbomBusy, setSbomBusy] = useState(false);
+  const [exportErr, setExportErr] = useState<string | null>(null);
+  const [exportBusy, setExportBusy] = useState<string | null>(null);
+
+  const handleAuthorizedDownload = async (label: string, path: string, filename: string) => {
+    setExportBusy(label);
+    setExportErr(null);
+    try {
+      await downloadAuthorizedFile(token, path, filename);
+    } catch (e: unknown) {
+      setExportErr(errorMessage(e));
+    } finally {
+      setExportBusy(null);
+    }
+  };
 
   useEffect(() => {
     if (!token || !activeRun?.id) {
@@ -70,7 +82,7 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
     return (
       <div className="mx-auto max-w-3xl py-10">
         <Empty
-          title="No project selected for reporting"
+          title="Import or select a project to view reports"
           action={
             <Button variant="primary" onClick={() => onNavigate('projects')}>
               <FolderGit2 className="h-4 w-4" />
@@ -85,7 +97,7 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
   }
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-6">
+    <div className="atelier-reports mx-auto max-w-[1320px] space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
@@ -94,7 +106,7 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
               Reports
             </p>
           </div>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
+          <h1 className="atlas-panel-title mt-1.5 break-words text-[clamp(23px,3.2vw,38px)] font-semibold leading-tight text-[var(--text-primary)]">
             {activeProject?.name} — Engineering Report
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
@@ -105,42 +117,66 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
         <div className="flex flex-wrap items-center gap-2">
           {activeRun?.id ? (
             <>
-              <a
-                className="btn btn-subtle btn-sm"
-                href={exportRunReportUrl(activeRun.id, 'html')}
-                target="_blank"
-                rel="noreferrer"
+              <Button
+                size="sm"
+                variant="subtle"
+                loading={exportBusy === 'html'}
+                onClick={() =>
+                  void handleAuthorizedDownload(
+                    'html',
+                    `/runs/${activeRun.id}/report?format=html`,
+                    `reporx-report-${activeRun.id.slice(0, 8)}.html`,
+                  )
+                }
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>HTML Report</span>
-              </a>
-              <a
-                className="btn btn-subtle btn-sm"
-                href={exportRunReportUrl(activeRun.id, 'json')}
-                target="_blank"
-                rel="noreferrer"
+              </Button>
+              <Button
+                size="sm"
+                variant="subtle"
+                loading={exportBusy === 'json'}
+                onClick={() =>
+                  void handleAuthorizedDownload(
+                    'json',
+                    `/runs/${activeRun.id}/report?format=json`,
+                    `reporx-report-${activeRun.id.slice(0, 8)}.json`,
+                  )
+                }
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>JSON Report</span>
-              </a>
-              <a
-                className="btn btn-subtle btn-sm"
-                href={`${API_BASE}/api/runs/${activeRun.id}/report?format=pdf`}
-                target="_blank"
-                rel="noreferrer"
+              </Button>
+              <Button
+                size="sm"
+                variant="subtle"
+                loading={exportBusy === 'pdf'}
                 title="Requires reportlab on server (returns 503 if unconfigured)"
+                onClick={() =>
+                  void handleAuthorizedDownload(
+                    'pdf',
+                    `/runs/${activeRun.id}/report?format=pdf`,
+                    `reporx-report-${activeRun.id.slice(0, 8)}.pdf`,
+                  )
+                }
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>PDF</span>
-              </a>
-              <a
-                className="btn btn-subtle btn-sm"
-                href={exportFindingsUrl(activeRun.id, 'sarif')}
-                target="_blank"
-                rel="noreferrer"
+              </Button>
+              <Button
+                size="sm"
+                variant="subtle"
+                loading={exportBusy === 'sarif'}
+                onClick={() =>
+                  void handleAuthorizedDownload(
+                    'sarif',
+                    `/runs/${activeRun.id}/security/findings/export?format=sarif`,
+                    `reporx-findings-${activeRun.id.slice(0, 8)}.sarif.json`,
+                  )
+                }
               >
                 <span>SARIF</span>
-              </a>
+              </Button>
               <Button
                 size="sm"
                 variant="primary"
@@ -157,8 +193,10 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
         </div>
       </div>
 
+      {exportErr && <div className="inline-error">{exportErr}</div>}
+
       {/* Overview Metrics */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className="atelier-report-index grid grid-cols-2 sm:grid-cols-4">
         {[
           { label: 'Indexed Files', value: String(intelligence?.files ?? 0), sub: intelligence?.total_bytes ? formatBytes(intelligence.total_bytes) : 'static index' },
           { label: 'Graph Nodes', value: String(intelligence?.graph?.nodes?.length ?? 0), sub: `${intelligence?.graph?.edges?.length ?? 0} relationships` },
@@ -167,7 +205,7 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
         ].map((item) => (
           <div
             key={item.label}
-            className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-4"
+            className="atelier-report-metric px-3 py-4"
           >
             <div className="font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
               {item.label}
@@ -235,9 +273,20 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
                 <span>{sbom ? 'Refresh SBOM' : 'Generate SBOM'}</span>
               </Button>
               {activeProjectId && (
-                <a className="btn btn-ghost btn-sm" href={sbomUrl(activeProjectId)} target="_blank" rel="noreferrer">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  loading={exportBusy === 'sbom'}
+                  onClick={() =>
+                    void handleAuthorizedDownload(
+                      'sbom',
+                      `/projects/${activeProjectId}/sbom`,
+                      `reporx-sbom-${activeProjectId.slice(0, 8)}.json`,
+                    )
+                  }
+                >
                   JSON
-                </a>
+                </Button>
               )}
             </div>
           }

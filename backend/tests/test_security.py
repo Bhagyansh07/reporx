@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import shutil
+import subprocess
 import tempfile
 import uuid
 import zipfile
@@ -45,8 +47,23 @@ def _make_client(*, database_url: str | None = None, import_root: str | None = N
     return TestClient(create_app())
 
 
+_FIXED_NOW = 1_800_000_000  # deterministic test time; avoids wall-clock expiry flakes
+
+
+@pytest.fixture(autouse=True)
+def _freeze_security_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Keep token mint/verify deterministic across slow/full-suite runs.
+    monkeypatch.setattr("app.core.security.time.time", lambda: _FIXED_NOW)
+
+
 def _auth(user_id: uuid.UUID, email: str, *, tenant_id: uuid.UUID | None = None) -> dict[str, str]:
-    token = mint_demo_token(user_id=user_id, email=email, tenant_id=tenant_id)
+    token = mint_demo_token(
+        user_id=user_id,
+        email=email,
+        tenant_id=tenant_id,
+        expires_in_seconds=24 * 3600,
+        now=_FIXED_NOW,
+    )
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -315,7 +332,7 @@ def test_scan_finds_secret_and_sast_then_blocks_proof() -> None:
 
 
 @pytest.mark.skipif(not TEST_DB, reason="needs REPORX_TEST_DATABASE_URL")
-def test_clean_scan_passes_and_proof_stays_100() -> None:
+def test_scan_without_import_is_unavailable_and_earns_no_security_credit() -> None:
     owner = uuid.uuid4()
     tenant_ids: list[uuid.UUID] = []
     try:
@@ -330,7 +347,7 @@ def test_clean_scan_passes_and_proof_stays_100() -> None:
                 f"/api/runs/{run_id}/security/scan", headers=headers, json={"scope": "changed"}
             )
             assert scan.status_code == 202, scan.text
-            assert scan.json()["status"] == "passed"
+            assert scan.json()["status"] == "unavailable"
             assert scan.json()["findings"] == 0
             assert scan.json()["blocked"] is False
 
@@ -338,10 +355,89 @@ def test_clean_scan_passes_and_proof_stays_100() -> None:
             assert findings.status_code == 200
             assert findings.json() == []
 
-            run = client.get(f"/api/runs/{run_id}", headers=headers).json()
-            assert run["status"] == "passed"
             proof = client.post(f"/api/runs/{run_id}/proof", headers=headers)
             assert proof.status_code == 200, proof.text
-            assert proof.json()["score"] == 100
+            assert proof.json()["score"] < 100
+            check = next(check for check in proof.json()["checks"] if check["id"] == "security")
+            assert check["earned"] == 0
     finally:
         _cleanup(tenant_ids=tenant_ids, user_ids=[owner])
+
+
+def test_osv_failure_is_distinct_from_no_packages(monkeypatch, tmp_path):
+    from app.services import scanners
+
+    monkeypatch.setattr(scanners, "_which", lambda *_: "osv-scanner")
+    for code, expected in [(127, "error"), (128, "not_run"), (0, "error")]:
+        monkeypatch.setattr(
+            scanners,
+            "_run",
+            lambda *args, exit_code=code, **kwargs: subprocess.CompletedProcess(
+                args, exit_code, "", "private scanner diagnostics"
+            ),
+        )
+        outcome = scanners.run_osv_scanner(tmp_path)
+        assert (outcome.status, outcome.real) == (expected, False)
+        assert "private scanner diagnostics" not in (outcome.reason or "")
+
+
+def test_osv_uses_reported_severity_and_collapses_aliases(monkeypatch, tmp_path):
+    from app.services import scanners
+
+    report = {
+        "results": [
+            {
+                "source": {"path": "requirements.txt"},
+                "packages": [
+                    {
+                        "vulnerabilities": [{"id": "Example-A"}, {"id": "Example-B"}],
+                        "groups": [{"ids": ["Example-A", "Example-B"], "max_severity": "5.4"}],
+                    }
+                ],
+            }
+        ],
+    }
+    monkeypatch.setattr(scanners, "_which", lambda *_: "osv-scanner")
+    monkeypatch.setattr(
+        scanners,
+        "_run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args, 1, json.dumps(report), ""),
+    )
+    outcome = scanners.run_osv_scanner(tmp_path)
+    assert outcome.status == "ran" and outcome.real
+    assert [(item["file"], item["severity"]) for item in outcome.findings] == [
+        ("requirements.txt", "medium")
+    ]
+
+
+def test_guided_fix_rechecks_rule_without_imported_test_execution(monkeypatch, tmp_path):
+    from uuid import uuid4
+
+    from app.models.security import SecurityFinding
+    from app.services import security
+
+    source = "import yaml\r\nparsed = yaml.load(raw)\r\n"
+    target = tmp_path / "settings.py"
+    target.write_bytes(source.encode())
+    monkeypatch.setattr(security, "run_external_scanners", lambda _: [])
+    finding = SecurityFinding(
+        id=uuid4(),
+        scanner="semgrep",
+        file=target.name,
+        line=2,
+        severity="high",
+        rule="python-yaml-load",
+        message="Use a safe loader",
+    )
+    result = security.apply_guided_fix_to_copy(
+        source_dir=tmp_path,
+        finding=finding,
+        file_text=source,
+        run_tests_cmd="pytest -q",
+    )
+    assert result["applied"] and not result["tests_ran"]
+    assert result["rescan"]["same_rule_before"] == 1
+    assert result["rescan"]["same_rule_remaining"] == 0
+    assert "@@ -2 +2 @@" in result["diff"]
+    assert "yaml.safe_load(raw)\r\n" in result["patched_content"]
+    assert target.read_bytes() == source.encode()

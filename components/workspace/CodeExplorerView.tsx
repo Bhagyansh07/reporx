@@ -137,12 +137,14 @@ export function CodeExplorerView({ onNavigate }: { onNavigate: (view: ViewKey) =
     findings,
     selectedFilePath,
     selectedFileLine,
+    selectedFileImportId,
     openCodeFile,
     readFileContent,
     setSelectedNodeId,
   } = useWorkspace();
 
   const [treeSearch, setTreeSearch] = useState('');
+  const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [fileState, setFileState] = useState<{
     loading: boolean;
     content: string | null;
@@ -161,7 +163,7 @@ export function CodeExplorerView({ onNavigate }: { onNavigate: (view: ViewKey) =
     }
     let cancelled = false;
     setFileState({ loading: true, content: null, error: null });
-    void readFileContent(activePath)
+    void readFileContent(activePath, selectedFileImportId)
       .then((res) => {
         if (cancelled) return;
         setFileState({
@@ -184,7 +186,7 @@ export function CodeExplorerView({ onNavigate }: { onNavigate: (view: ViewKey) =
     return () => {
       cancelled = true;
     };
-  }, [activePath, readFileContent]);
+  }, [activePath, readFileContent, selectedFileImportId]);
 
   const findingFiles = useMemo(() => {
     const set = new Set<string>();
@@ -267,10 +269,10 @@ export function CodeExplorerView({ onNavigate }: { onNavigate: (view: ViewKey) =
         <div>
           <div className="flex items-center gap-2">
             <Code2 className="h-4 w-4 text-[var(--accent)]" />
-            <h1 className="text-xl font-semibold text-[var(--text-primary)]">Code Explorer</h1>
+            <h1 className="atlas-panel-title text-[clamp(21px,3vw,32px)] font-semibold text-[var(--text-primary)]">Code Explorer</h1>
           </div>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            Lightweight source inspection with symbol extraction and module references.
+            Browse indexed source, symbols, and module references.
           </p>
         </div>
 
@@ -295,13 +297,24 @@ export function CodeExplorerView({ onNavigate }: { onNavigate: (view: ViewKey) =
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)_300px]">
+      <div className="atlas-code-layout grid grid-cols-1 gap-3 lg:grid-cols-[minmax(150px,.28fr)_minmax(0,1fr)_minmax(168px,.32fr)]">
         {/* Folder Tree */}
         <section className="flex flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] lg:h-[calc(100vh-170px)]">
+          <button
+            type="button"
+            className="atlas-code-toggle items-center justify-between px-3 py-3 text-sm"
+            aria-expanded={mobileTreeOpen}
+            aria-controls="atlas-code-file-tree"
+            onClick={() => setMobileTreeOpen(!mobileTreeOpen)}
+          >
+            Browse files {mobileTreeOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+          </button>
+          <div id="atlas-code-file-tree" className="atlas-code-tree-files flex flex-1 flex-col" data-open={mobileTreeOpen}>
           <div className="border-b border-[var(--border)] p-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
               <input
+                aria-label="Search source files"
                 value={treeSearch}
                 onChange={(e) => setTreeSearch(e.target.value)}
                 placeholder="Search files..."
@@ -322,17 +335,18 @@ export function CodeExplorerView({ onNavigate }: { onNavigate: (view: ViewKey) =
                   selectedPath={activePath}
                   findingFiles={findingFiles}
                   forceExpand={Boolean(treeSearch.trim())}
-                  onSelect={(path) => openCodeFile(path, null)}
+                  onSelect={(path) => { openCodeFile(path, null); setMobileTreeOpen(false); }}
                 />
               ))
             )}
           </div>
+          </div>
         </section>
 
         {/* Source Viewer */}
-        <section className="flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] lg:h-[calc(100vh-170px)]">
+        <section className="atlas-code-source flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] lg:h-[calc(100vh-170px)]">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-elevated)] px-4 py-2.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-1 font-mono text-xs text-[var(--text-secondary)]">
+            <div className="flex min-w-0 flex-wrap items-center gap-1 break-all font-mono text-xs text-[var(--text-secondary)]">
               {breadcrumbs.map((part, idx) => (
                 <span key={`${part}-${idx}`} className="flex items-center gap-1">
                   {idx > 0 && <span className="text-[var(--text-muted)]">/</span>}
@@ -359,7 +373,7 @@ export function CodeExplorerView({ onNavigate }: { onNavigate: (view: ViewKey) =
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto p-3">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
             {fileState.loading ? (
               <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
                 Loading file content...
@@ -375,7 +389,7 @@ export function CodeExplorerView({ onNavigate }: { onNavigate: (view: ViewKey) =
                 code={fileState.content}
                 path={activePath}
                 highlightLine={selectedFileLine}
-                maxHeight="100%"
+                maxHeight="min(68dvh, 100%)"
                 showHeader={false}
               />
             ) : (
@@ -387,10 +401,10 @@ export function CodeExplorerView({ onNavigate }: { onNavigate: (view: ViewKey) =
         </section>
 
         {/* Context Inspector */}
-        <aside className="flex flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] lg:h-[calc(100vh-170px)]">
+        <aside aria-label="Source evidence" className="atlas-code-evidence flex flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] lg:h-[calc(100vh-170px)]">
           <div className="border-b border-[var(--border)] px-4 py-3">
             <h2 className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Context Inspector
+              Source evidence
             </h2>
           </div>
 

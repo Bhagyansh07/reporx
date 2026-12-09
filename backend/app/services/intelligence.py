@@ -8,10 +8,12 @@ compiler-grade semantic indexing.
 from __future__ import annotations
 
 import ast
+import asyncio
 import re
 import time
 from collections import Counter, defaultdict
-from pathlib import PurePosixPath
+from functools import lru_cache, partial
+from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 from sqlalchemy import select
@@ -32,16 +34,16 @@ FRAMEWORK_HINTS = {
     "spring": ["spring-boot", "org.springframework"],
 }
 
-ROUTE_PATTERNS = [
-    (
-        re.compile(r"@(?:app|router)\.(get|post|put|patch|delete)\((['\"])([^'\"]+)\2"),
-        "fastapi-route",
-    ),
-    (
-        re.compile(r"\b(router|app)\.(get|post|put|patch|delete)\((['\"])([^'\"]+)\2"),
-        "express-route",
-    ),
-]
+_HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+_METHOD_PATTERN = "get|post|put|patch|delete|head|options"
+_EXPRESS_ROUTE = re.compile(
+    rf"""\b(?:router|app)\.(?P<method>{_METHOD_PATTERN})\(\s*"""
+    r"""(?P<quote>['"])(?P<path>/[^'"\r\n]*)(?P=quote)"""
+    r"""(?:\s*,\s*(?P<handler>[A-Za-z_$][\w$]*)\s*(?=\)))?"""
+)
+_NEXT_HANDLER = re.compile(
+    rf"(?im)^[ \t]*export\s+(?:async\s+)?(?:function|const)\s+({_METHOD_PATTERN})\b"
+)
 MODEL_PATTERNS = [
     re.compile(r"class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*Base[^)]*\)\s*:"),
     re.compile(r"class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(models\.Model\)\s*:"),
@@ -52,13 +54,18 @@ IMPORT_RE = re.compile(
 )
 
 
-def _safe_read(root, rel_path: str, limit: int = 200_000) -> str | None:
-    target = root.joinpath(*PurePosixPath(rel_path).parts)
+def _safe_read(root: Path, rel_path: str, limit: int = 200_000) -> str | None:
+    """Read a bounded source file below a resolved snapshot root."""
     try:
-        if not target.exists() or not target.is_file() or target.stat().st_size > limit:
+        target = root.joinpath(*PurePosixPath(rel_path).parts).resolve(strict=True)
+        if not target.is_relative_to(root) or not target.is_file():
             return None
-        return target.read_text(encoding="utf-8", errors="ignore")
-    except Exception:
+        with target.open("rb") as handle:
+            content = handle.read(limit + 1)
+        if len(content) > limit or b"\x00" in content[:4096]:
+            return None
+        return content.decode("utf-8", errors="ignore")
+    except (OSError, ValueError):
         return None
 
 
@@ -92,45 +99,109 @@ def _detect_frameworks(manifests: dict[str, str], files: list[str]) -> list[dict
     return sorted(best.values(), key=lambda x: x["name"])
 
 
-def _detect_routes(files: list[str], root) -> list[dict[str, object]]:
+def _python_routes(text: str, file: str) -> list[dict[str, object]]:
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return []
+
+    prefixes: dict[str, str] = {"app": "", "router": ""}
+    for node in tree.body:
+        if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
+            continue
+        factory = node.value.func
+        name = factory.id if isinstance(factory, ast.Name) else getattr(factory, "attr", None)
+        if name not in {"FastAPI", "APIRouter", "Flask", "Blueprint"}:
+            continue
+        prefix = next(
+            (kw.value for kw in node.value.keywords if kw.arg in {"prefix", "url_prefix"}),
+            None,
+        )
+        if prefix is not None and not isinstance(getattr(prefix, "value", None), str):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                prefixes[target.id] = prefix.value.rstrip("/") if prefix is not None else ""
+
+    routes = []
+    for handler in tree.body:
+        if not isinstance(handler, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for decorator in handler.decorator_list:
+            if not isinstance(decorator, ast.Call) or not isinstance(decorator.func, ast.Attribute):
+                continue
+            owner = decorator.func.value
+            if not isinstance(owner, ast.Name) or owner.id not in prefixes or not decorator.args:
+                continue
+            path = getattr(decorator.args[0], "value", None)
+            if not isinstance(path, str) or (path and not path.startswith("/")):
+                continue
+            method = decorator.func.attr.upper()
+            if method not in _HTTP_METHODS:
+                continue
+            routes.append(
+                {
+                    "path": prefixes[owner.id] + path or "/",
+                    "file": file,
+                    "kind": "fastapi-route",
+                    "method": method,
+                    "line": decorator.lineno,
+                    "handler": handler.name,
+                    "handler_line": handler.lineno,
+                    "evidence": "python-route-decorator",
+                    "confidence": "high" if owner.id not in {"app", "router"} else "medium",
+                }
+            )
+    return routes
+
+
+def _detect_routes(files: list[str], root, *, read_source=None) -> list[dict[str, object]]:
+    read = read_source or partial(_safe_read, root.resolve())
     routes = []
     for f in files:
         p = f.replace("\\", "/")
         lp = p.lower()
-        if lp.endswith(("route.ts", "route.js")) and "/app/api/" in lp:
-            api_path = "/" + lp.split("/app/", 1)[1].rsplit("/route.", 1)[0]
-            routes.append(
-                {
-                    "path": api_path,
-                    "file": p,
-                    "kind": "next-route-handler",
-                    "method": "ANY",
-                    "evidence": "file convention",
-                    "confidence": "high",
-                }
-            )
+        if not lp.endswith((".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
             continue
-        if not lp.endswith((".py", ".js", ".ts", ".tsx")):
-            continue
-        text = _safe_read(root, p, limit=120_000)
+        text = read(p, 120_000)
         if not text:
             continue
-        for rx, kind in ROUTE_PATTERNS:
-            for m in rx.finditer(text):
-                method = m.group(1).upper() if m.lastindex and m.lastindex >= 1 else "ANY"
-                route_path = (
-                    m.group(3) if m.lastindex and m.lastindex >= 3 else m.group(m.lastindex)
-                )
+        next_path = re.search(r"(?:^|/)app/((?:\([^/]+\)/)*api(?:/.*)?)/route\.(?:ts|js)$", p)
+        if next_path:
+            segments = [part for part in next_path.group(1).split("/") if not part.startswith("(")]
+            api_path = "/" + "/".join(segments)
+            for match in _NEXT_HANDLER.finditer(text):
+                line = text.count("\n", 0, match.start()) + 1
                 routes.append(
                     {
-                        "path": route_path,
+                        "path": api_path,
                         "file": p,
-                        "kind": kind,
-                        "method": method,
-                        "evidence": "decorator/call pattern",
-                        "confidence": "medium",
+                        "kind": "next-route-handler",
+                        "method": match.group(1).upper(),
+                        "line": line,
+                        "handler": match.group(1),
+                        "handler_line": line,
+                        "evidence": "next-route-export",
+                        "confidence": "high",
                     }
                 )
+            continue
+        if lp.endswith(".py"):
+            routes.extend(_python_routes(text, p))
+            continue
+        for match in _EXPRESS_ROUTE.finditer(text):
+            routes.append(
+                {
+                    "path": match.group("path"),
+                    "file": p,
+                    "kind": "express-route",
+                    "method": match.group("method").upper(),
+                    "line": text.count("\n", 0, match.start()) + 1,
+                    "handler": match.group("handler"),
+                    "evidence": "express-router-call",
+                    "confidence": "medium",
+                }
+            )
     # dedupe
     seen = set()
     out = []
@@ -143,19 +214,21 @@ def _detect_routes(files: list[str], root) -> list[dict[str, object]]:
     return out[:200]
 
 
-def _detect_models(files: list[str], root) -> list[dict[str, object]]:
+def _detect_models(files: list[str], root, *, read_source=None) -> list[dict[str, object]]:
+    read = read_source or partial(_safe_read, root.resolve())
     out = []
     for f in files:
         p = f.replace("\\", "/")
         lp = p.lower()
         if lp.endswith("schema.prisma"):
-            text = _safe_read(root, p, limit=200_000) or ""
+            text = read(p, 200_000) or ""
             for m in re.finditer(r"^model\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", text, re.MULTILINE):
                 out.append(
                     {
                         "name": m.group(1),
                         "file": p,
                         "kind": "prisma-model",
+                        "line": text.count("\n", 0, m.start()) + 1,
                         "evidence": "prisma schema",
                         "confidence": "high",
                     }
@@ -165,7 +238,7 @@ def _detect_models(files: list[str], root) -> list[dict[str, object]]:
             continue
         if not ("/models" in lp or lp.endswith("models.py") or "entity" in lp or "schema" in lp):
             continue
-        text = _safe_read(root, p, limit=120_000)
+        text = read(p, 120_000)
         if not text:
             continue
         for rx in MODEL_PATTERNS:
@@ -178,6 +251,7 @@ def _detect_models(files: list[str], root) -> list[dict[str, object]]:
                         "name": name,
                         "file": p,
                         "kind": "model-class",
+                        "line": text.count("\n", 0, m.start()) + 1,
                         "evidence": "class/model pattern",
                         "confidence": "medium",
                     }
@@ -485,67 +559,55 @@ def _resolve_js_import(src: str, target: str, path_set: set[str]) -> str | None:
     return None
 
 
-def _detect_api_calls(files: list[str], root) -> list[dict]:
+_API_CALL = re.compile(
+    rf"""\b(?P<function>fetch|request|(?:axios|api)\.(?:{_METHOD_PATTERN}|request))\s*\(\s*"""
+    r"""(?P<quote>[`'"])(?P<path>/[^'"`\r\n]*)(?P=quote)""",
+    re.I,
+)
+_API_METHOD_OPTION = re.compile(r"""\bmethod\s*:\s*(['"])([A-Za-z]+)\1""")
+
+
+def _detect_api_calls(files: list[str], root, *, read_source=None) -> list[dict]:
     """Detect frontend fetch/axios/api-client calls to backend-style paths."""
+    read = read_source or partial(_safe_read, root.resolve())
     out = []
-    call_re = re.compile(
-        r"""(?:fetch|axios\.(?:get|post|put|patch|delete)|api\.(?:get|post|put|patch|delete|request)|request)\(\s*([`'"])(/api[^`'"]+|/projects/[^`'"]+|/runs/[^`'"]+|/imports/[^`'"]+)\1""",
-        re.I,
-    )
-    # also catch template strings like `/projects/${id}/intelligence`
-    tpl_re = re.compile(r"""(?:fetch|request)\(\s*`([^`]*\$\{[^`]*\}[^`]*)`""", re.I)
     for f in files:
-        lp = f.lower()
-        if not lp.endswith((".ts", ".tsx", ".js", ".jsx")):
+        if not f.lower().endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")):
             continue
-        text = _safe_read(root, f, limit=120_000)
+        text = read(f, 120_000)
         if not text:
             continue
-        for m in call_re.finditer(text):
-            path = m.group(2)
-            line = text[: m.start()].count("\n") + 1
-            method = "ANY"
-            before = text[max(0, m.start() - 40) : m.start()].lower()
-            for mm in ["get", "post", "put", "patch", "delete"]:
-                if mm in before:
-                    method = mm.upper()
-                    break
+        for match in _API_CALL.finditer(text):
+            raw = match.group("path")
+            path = re.sub(r"\$\{[^}]+\}", "{id}", raw)
+            if path.startswith("//"):
+                continue
+            function = match.group("function").upper()
+            method = function.rsplit(".", 1)[-1]
+            if method not in _HTTP_METHODS:
+                tail = text[match.end() : match.end() + 256].lstrip()
+                options = re.match(r",\s*\{([^{}]*)", tail)
+                explicit_method = _API_METHOD_OPTION.search(options.group(1)) if options else None
+                method = explicit_method.group(2).upper() if explicit_method else "ANY"
+                if function == "FETCH" and tail.startswith(")"):
+                    method = "GET"
             out.append(
                 {
                     "file": f.replace("\\", "/"),
                     "path": path,
-                    "line": line,
+                    "line": text.count("\n", 0, match.start()) + 1,
                     "method": method,
-                    "evidence": "frontend-api-call",
+                    "evidence": "frontend-template-api-call"
+                    if path != raw
+                    else "frontend-api-call",
                     "confidence": "medium",
                 }
             )
-        for m in tpl_re.finditer(text):
-            raw = m.group(1)
-            # normalize template to route-like pattern
-            norm = re.sub(r"\$\{[^}]+\}", "{id}", raw)
-            if (
-                "/api/" in norm
-                or norm.startswith("/projects")
-                or norm.startswith("/runs")
-                or norm.startswith("/imports")
-            ):
-                line = text[: m.start()].count("\n") + 1
-                out.append(
-                    {
-                        "file": f.replace("\\", "/"),
-                        "path": norm,
-                        "line": line,
-                        "method": "ANY",
-                        "evidence": "frontend-template-api-call",
-                        "confidence": "medium",
-                    }
-                )
     # dedupe
     seen = set()
     dedup = []
     for a in out:
-        k = (a["file"], a["path"], a.get("line"))
+        k = (a["file"], a["path"], a["line"], a["method"])
         if k in seen:
             continue
         seen.add(k)
@@ -568,19 +630,93 @@ def _build_graph(
     api_calls = api_calls or []
     nodes = []
     edges = []
-    seen_nodes = set()
+    nodes_by_id = {}
 
     def add_node(id_, label, kind, **meta):
-        if id_ in seen_nodes:
+        if id_ in nodes_by_id:
             # enrich existing node metadata
-            for n in nodes:
-                if n.get("id") == id_:
-                    for k, v in meta.items():
-                        if v is not None and (n.get(k) is None or n.get(k) == ""):
-                            n[k] = v
+            node = nodes_by_id[id_]
+            for key, value in meta.items():
+                if value is not None and node.get(key) in (None, ""):
+                    node[key] = value
             return
-        seen_nodes.add(id_)
-        nodes.append({"id": id_, "label": label, "kind": kind, **meta})
+        node = {"id": id_, "label": label, "kind": kind, **meta}
+        nodes_by_id[id_] = node
+        nodes.append(node)
+
+    symbols_by_location = defaultdict(list)
+    symbols_by_name = defaultdict(list)
+    for symbol in symbols:
+        symbols_by_location[symbol.get("file"), symbol.get("name")].append(symbol)
+        symbols_by_name[(symbol.get("name") or "").lower()].append(symbol)
+
+    def add_symbol_node(symbol):
+        symbol_id = f"sym:{symbol.get('file')}:{symbol.get('name')}:{symbol.get('line')}"
+        add_node(
+            symbol_id,
+            symbol.get("name"),
+            symbol.get("kind", "symbol"),
+            file=symbol.get("file"),
+            line=symbol.get("line"),
+            end_line=symbol.get("end_line"),
+            evidence=symbol.get("evidence"),
+            confidence=symbol.get("confidence"),
+        )
+        return symbol_id
+
+    def add_route_node(route):
+        file = route.get("file")
+        route_id = f"route:{route.get('method', 'ANY')}:{route.get('path')}:{file}"
+        if route_id in nodes_by_id:
+            return route_id
+        add_node(
+            route_id,
+            f"{route.get('method', 'ANY')} {route.get('path')}",
+            "route",
+            file=file,
+            line=route.get("line"),
+            evidence=route.get("evidence"),
+            confidence=route.get("confidence"),
+        )
+        if not file:
+            return route_id
+        file_id = f"file:{file}"
+        add_node(
+            file_id,
+            PurePosixPath(file).name,
+            "file",
+            path=file,
+            evidence="import-tree",
+            confidence="high",
+        )
+        edges.append(
+            {
+                "from": file_id,
+                "to": route_id,
+                "kind": "defines-route",
+                "evidence": route.get("evidence"),
+                "confidence": route.get("confidence"),
+                "line": route.get("line"),
+            }
+        )
+        handler_line = route.get("handler_line")
+        candidates = symbols_by_location.get((file, route.get("handler")), [])
+        if handler_line:
+            candidates = [symbol for symbol in candidates if symbol.get("line") == handler_line]
+        if len(candidates) == 1:
+            symbol = candidates[0]
+            edges.append(
+                {
+                    "from": route_id,
+                    "to": add_symbol_node(symbol),
+                    "kind": "handled-by",
+                    "evidence": route.get("evidence"),
+                    "confidence": "high" if handler_line else "medium",
+                    "inferred": not bool(handler_line),
+                    "line": symbol.get("line"),
+                }
+            )
+        return route_id
 
     # top-level dirs
     top_dirs = Counter(PurePosixPath(p).parts[0] for p in paths if len(PurePosixPath(p).parts) > 1)
@@ -635,33 +771,7 @@ def _build_graph(
             )
 
     for r in routes[:80]:
-        rid = f"route:{r.get('method', 'ANY')}:{r.get('path')}:{r.get('file')}"
-        add_node(
-            rid,
-            f"{r.get('method', 'ANY')} {r.get('path')}",
-            "route",
-            file=r.get("file"),
-            evidence=r.get("evidence"),
-            confidence=r.get("confidence"),
-        )
-        if r.get("file"):
-            add_node(
-                f"file:{r['file']}",
-                PurePosixPath(r["file"]).name,
-                "file",
-                path=r["file"],
-                evidence="import-tree",
-                confidence="high",
-            )
-            edges.append(
-                {
-                    "from": f"file:{r['file']}",
-                    "to": rid,
-                    "kind": "defines-route",
-                    "evidence": r.get("evidence"),
-                    "confidence": r.get("confidence"),
-                }
-            )
+        add_route_node(r)
 
     for m in models[:80]:
         mid = f"model:{m.get('file')}:{m.get('name')}"
@@ -670,6 +780,7 @@ def _build_graph(
             m.get("name"),
             "model",
             file=m.get("file"),
+            line=m.get("line"),
             evidence=m.get("evidence"),
             confidence=m.get("confidence"),
         )
@@ -689,6 +800,7 @@ def _build_graph(
                     "kind": "defines-model",
                     "evidence": m.get("evidence"),
                     "confidence": m.get("confidence"),
+                    "line": m.get("line"),
                 }
             )
 
@@ -773,16 +885,8 @@ def _build_graph(
         rpath = (r.get("path") or "").lower()
         for name, m in model_names.items():
             if name and len(name) > 3 and name.lower() in rpath:
-                rid = f"route:{r.get('method', 'ANY')}:{r.get('path')}:{r.get('file')}"
+                rid = add_route_node(r)
                 mid = f"model:{m.get('file')}:{m.get('name')}"
-                add_node(
-                    rid,
-                    f"{r.get('method', 'ANY')} {r.get('path')}",
-                    "route",
-                    file=r.get("file"),
-                    evidence=r.get("evidence"),
-                    confidence=r.get("confidence"),
-                )
                 add_node(
                     mid,
                     m.get("name"),
@@ -804,17 +908,7 @@ def _build_graph(
 
     # symbol nodes (top-level)
     for s in symbols[:250]:
-        sid = f"sym:{s.get('file')}:{s.get('name')}:{s.get('line')}"
-        add_node(
-            sid,
-            s.get("name"),
-            s.get("kind", "symbol"),
-            file=s.get("file"),
-            line=s.get("line"),
-            end_line=s.get("end_line"),
-            evidence=s.get("evidence"),
-            confidence=s.get("confidence"),
-        )
+        sid = add_symbol_node(s)
         fid = f"file:{s.get('file')}"
         add_node(
             fid,
@@ -835,40 +929,19 @@ def _build_graph(
         )
 
     # call edges (name-resolved heuristically)
-    sym_index = defaultdict(list)
-    for s in symbols:
-        sym_index[(s.get("name") or "").lower()].append(s)
     for c in calls[:400]:
         src_file = c.get("from_file")
         src_sym = c.get("from_symbol")
         dst = c.get("to")
         if not src_file or not src_sym or not dst:
             continue
-        src_id = f"sym:{src_file}:{src_sym}:{next((s.get('line') for s in symbols if s.get('file') == src_file and s.get('name') == src_sym), None)}"
-        # only add if src symbol node exists
-        if src_id not in seen_nodes:
-            # try fallback without line
-            candidates = [
-                f"sym:{src_file}:{src_sym}:{s.get('line')}"
-                for s in symbols
-                if s.get("file") == src_file and s.get("name") == src_sym
-            ]
-            src_id = candidates[0] if candidates else None
-        if not src_id:
+        candidates = symbols_by_location.get((src_file, src_sym), [])
+        if len(candidates) != 1:
             continue
-        matches = sym_index.get((dst or "").lower(), [])
+        src_id = add_symbol_node(candidates[0])
+        matches = symbols_by_name.get(dst.lower(), [])
         if len(matches) == 1:
-            m = matches[0]
-            dst_id = f"sym:{m.get('file')}:{m.get('name')}:{m.get('line')}"
-            add_node(
-                dst_id,
-                m.get("name"),
-                m.get("kind", "symbol"),
-                file=m.get("file"),
-                line=m.get("line"),
-                evidence=m.get("evidence"),
-                confidence=m.get("confidence"),
-            )
+            dst_id = add_symbol_node(matches[0])
             edges.append(
                 {
                     "from": src_id,
@@ -877,6 +950,7 @@ def _build_graph(
                     "evidence": c.get("evidence", "python-ast"),
                     "confidence": "medium",
                     "line": c.get("line"),
+                    "inferred": True,
                 }
             )
         else:
@@ -901,37 +975,28 @@ def _build_graph(
                 }
             )
 
-    # frontend API call -> backend route edges
-    route_index = []
-    for r in routes:
-        rp = str(r.get("path") or "")
-        route_index.append((rp, r))
+    # Cross-layer links are inferred by compatible methods and path segments.
+    def route_segments(path):
+        segments = path.split("?", 1)[0].split("#", 1)[0].strip("/").split("/")
+        return tuple(
+            "{id}" if re.fullmatch(r"\{[^}]+\}|\[[\w-]+\]|:[\w-]+", segment) else segment
+            for segment in segments
+        )
 
-    def _route_match_score(call_path: str, route_path: str) -> int:
-        # normalize: frontend may call /api/... while route may be /projects/... (FastAPI mounted under /api)
-        cp = call_path
-        if cp.startswith("/api/"):
-            cp2 = cp[4:]  # remove /api prefix
-        else:
-            cp2 = cp
-        # exact
-        if cp2 == route_path or cp == route_path:
-            return 100
-        # template/param normalization
-        cp_norm = re.sub(r"\{[^}]+\}", "{id}", cp2)
-        rp_norm = re.sub(r"\{[^}]+\}", "{id}", route_path)
-        if cp_norm == rp_norm:
-            return 90
-        # prefix containment for parameterized paths
-        cp_parts = [p for p in cp_norm.split("/") if p]
-        rp_parts = [p for p in rp_norm.split("/") if p]
-        if len(cp_parts) == len(rp_parts) and all(
-            a == b or a == "{id}" or b == "{id}" for a, b in zip(cp_parts, rp_parts, strict=False)
+    route_index = [
+        (route_segments(route["path"]), route)
+        for route in routes
+        if route.get("path", "").startswith("/")
+    ]
+
+    def route_match_score(call_path, route_path):
+        if call_path == route_path:
+            return 4
+        if len(call_path) == len(route_path) and all(
+            actual == expected or "{id}" in (actual, expected)
+            for actual, expected in zip(call_path, route_path, strict=True)
         ):
-            return 80
-        # loose contains (last resort)
-        if route_path and route_path in cp2:
-            return 60
+            return 3
         return 0
 
     for call in api_calls[:250]:
@@ -948,17 +1013,25 @@ def _build_graph(
             evidence="import-tree",
             confidence="high",
         )
-        best = None
-        best_score = 0
-        for rp, r in route_index:
-            score = _route_match_score(cpath, rp)
-            if score > best_score:
-                best_score = score
-                best = r
+        method = call.get("method") or "ANY"
+        segments = route_segments(cpath)
+        matches = []
+        for route_path, route in route_index:
+            route_method = route.get("method") or "ANY"
+            if method != "ANY" and route_method not in {method, "ANY"}:
+                continue
+            score = route_match_score(segments, route_path)
+            if not score and segments[0] == "api" and len(segments) > 1:
+                prefix_score = route_match_score(segments[1:], route_path)
+                score = prefix_score - 2 if prefix_score else 0
+            if score:
+                matches.append(((score, method == route_method and method != "ANY"), route))
+        best_score = max((score for score, _ in matches), default=None)
+        best_routes = [route for score, route in matches if score == best_score]
         call_id = f"api-call:{src}:{cpath}:{call.get('line')}"
         add_node(
             call_id,
-            f"{call.get('method', 'ANY')} {cpath}",
+            f"{method} {cpath}",
             "api-call",
             file=src,
             line=call.get("line"),
@@ -975,24 +1048,20 @@ def _build_graph(
                 "line": call.get("line"),
             }
         )
-        if best and best_score >= 60:
-            rid = f"route:{best.get('method', 'ANY')}:{best.get('path')}:{best.get('file')}"
-            add_node(
-                rid,
-                f"{best.get('method', 'ANY')} {best.get('path')}",
-                "route",
-                file=best.get("file"),
-                evidence=best.get("evidence"),
-                confidence=best.get("confidence"),
-            )
+        if len(best_routes) == 1:
+            best = best_routes[0]
+            rid = add_route_node(best)
             edges.append(
                 {
                     "from": call_id,
                     "to": rid,
                     "kind": "resolves-to-route",
-                    "evidence": "path-match-heuristic",
-                    "confidence": "high" if best_score >= 90 else "medium",
-                    "inferred": best_score < 90,
+                    "evidence": "method-and-path-match"
+                    if best_score[1]
+                    else "path-match-heuristic",
+                    "confidence": "medium",
+                    "inferred": True,
+                    "line": call.get("line"),
                 }
             )
             # also connect source file directly to route file for easier map reading
@@ -1013,8 +1082,8 @@ def _build_graph(
                         "to": rf_id,
                         "kind": "frontend-to-backend",
                         "evidence": f"api-call:{cpath}",
-                        "confidence": "medium" if best_score >= 80 else "low",
-                        "inferred": best_score < 90,
+                        "confidence": "medium",
+                        "inferred": True,
                         "line": call.get("line"),
                     }
                 )
@@ -1032,7 +1101,7 @@ def _build_graph(
                     "from": call_id,
                     "to": unresolved,
                     "kind": "unresolved",
-                    "evidence": "no-route-match",
+                    "evidence": "ambiguous-route-match" if best_routes else "no-route-match",
                     "confidence": "low",
                     "inferred": True,
                 }
@@ -1095,7 +1164,10 @@ def _build_graph(
     capped_nodes = len(nodes) > SAFETY_MAX_NODES
     capped_edges = len(dedup_e) > SAFETY_MAX_EDGES
     safe_nodes = nodes[:SAFETY_MAX_NODES]
-    safe_edges = dedup_e[:SAFETY_MAX_EDGES]
+    safe_node_ids = {node["id"] for node in safe_nodes}
+    safe_edges = [
+        edge for edge in dedup_e if edge["from"] in safe_node_ids and edge["to"] in safe_node_ids
+    ][:SAFETY_MAX_EDGES]
 
     stats = {
         "total_nodes": len(nodes),
@@ -1231,7 +1303,7 @@ async def project_intelligence(
             ProjectImport.project_id == project_id,
             ProjectImport.status.in_(("ready", "quarantined")),
         )
-        .order_by(ProjectImport.created_at.desc())
+        .order_by(ProjectImport.created_at.desc(), ProjectImport.id.desc())
         .limit(1)
     )
     if record is None:
@@ -1279,85 +1351,22 @@ async def project_intelligence(
         }
 
     files_meta = list((record.meta or {}).get("files", []) or [])
-    paths = [str((it or {}).get("path") or "") for it in files_meta if (it or {}).get("path")]
+    paths = sorted({str(item["path"]) for item in files_meta if item and item.get("path")})
     ext_counter = Counter(PurePosixPath(p).suffix.lower() for p in paths if PurePosixPath(p).suffix)
     languages = list(record.languages or [])
-    manifests = {}
-    root = import_dir(tenant_id, record.id)
-    manifest_names = {
-        "package.json",
-        "requirements.txt",
-        "pyproject.toml",
-        "go.mod",
-        "Cargo.toml",
-        "pom.xml",
-        "compose.yaml",
-        "docker-compose.yml",
-        "Dockerfile",
-    }
-    for p in paths:
-        if PurePosixPath(p).name in manifest_names and PurePosixPath(p).name not in [
-            PurePosixPath(k).name for k in manifests.keys()
-        ]:
-            text = _safe_read(root, p, limit=256_000)
-            if text is not None:
-                manifests[p] = text
-    frameworks = _detect_frameworks(manifests, paths)
-    routes = _detect_routes(paths, root)
-    models = _detect_models(paths, root)
-
-    symbols = []
-    imports = []
-    calls = []
-    entrypoints = []
-    for pth in paths:
-        lp = pth.lower()
-        name = PurePosixPath(pth).name.lower()
-        if name in {
-            "main.py",
-            "app.py",
-            "server.py",
-            "manage.py",
-            "index.ts",
-            "index.tsx",
-            "index.js",
-        }:
-            entrypoints.append(
-                {
-                    "file": pth,
-                    "kind": "entrypoint",
-                    "evidence": "filename convention",
-                    "confidence": "medium",
-                }
-            )
-        if lp.endswith(".py"):
-            text = _safe_read(root, pth, limit=120_000)
-            if not text:
-                continue
-            sym, imps, py_calls = _python_symbols_and_imports(text, pth)
-            symbols.extend(sym)
-            imports.extend(imps)
-            calls.extend(py_calls)
-        elif lp.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")):
-            text = _safe_read(root, pth, limit=120_000)
-            if not text:
-                continue
-            sym, imps, js_calls = _js_symbols_and_imports(text, pth)
-            symbols.extend(sym)
-            imports.extend(imps)
-            calls.extend(js_calls)
-
-    api_calls = _detect_api_calls(paths, root)
-    graph = _build_graph(
-        paths=paths,
-        imports=imports,
-        routes=routes,
-        models=models,
-        entrypoints=entrypoints,
-        calls=calls,
-        symbols=symbols,
-        api_calls=api_calls,
-    )
+    root = import_dir(tenant_id, record.id).resolve()
+    source_available = root.is_dir()
+    analysis = await asyncio.to_thread(_index_snapshot, paths, root, source_available)
+    frameworks = analysis["frameworks"]
+    routes = analysis["routes"]
+    models = analysis["models"]
+    symbols = analysis["symbols"]
+    imports = analysis["imports"]
+    calls = analysis["calls"]
+    entrypoints = analysis["entrypoints"]
+    api_calls = analysis["api_calls"]
+    manifests = analysis["manifests"]
+    graph = analysis["graph"]
     top_dirs = Counter(PurePosixPath(p).parts[0] for p in paths if len(PurePosixPath(p).parts) > 1)
 
     limitations = [
@@ -1368,6 +1377,10 @@ async def project_intelligence(
     ]
     if record.status == "quarantined":
         limitations.append("Import was quarantined by safety checks; analysis may be partial.")
+    if not source_available:
+        limitations.append(
+            "The source snapshot is unavailable. Graph coverage is limited to import metadata."
+        )
 
     call_edges = [
         e for e in (graph.get("edges") or []) if e.get("kind") in ("calls", "calls-maybe")
@@ -1419,6 +1432,7 @@ async def project_intelligence(
             "mode": "static-ast+heuristic",
             "persisted": True,
             "source": "latest_import",
+            "source_available": source_available,
             "files_indexed": len(paths),
             "symbols_indexed": len(symbols),
             "imports_indexed": len(imports),
@@ -1456,3 +1470,98 @@ async def project_intelligence(
         # index persistence is best-effort; analysis result is still real
         result["index_meta"]["persisted"] = False
     return result
+
+
+def _index_snapshot(paths: list[str], root: Path, source_available: bool) -> dict:
+    manifests = {}
+
+    @lru_cache(maxsize=512)
+    def read_source(path, limit):
+        return _safe_read(root, path, limit) if source_available else None
+
+    manifest_names = {
+        "package.json",
+        "requirements.txt",
+        "pyproject.toml",
+        "go.mod",
+        "Cargo.toml",
+        "pom.xml",
+        "compose.yaml",
+        "docker-compose.yml",
+        "Dockerfile",
+    }
+    for p in paths:
+        if PurePosixPath(p).name in manifest_names and PurePosixPath(p).name not in [
+            PurePosixPath(k).name for k in manifests.keys()
+        ]:
+            text = read_source(p, 256_000)
+            if text is not None:
+                manifests[p] = text
+    frameworks = _detect_frameworks(manifests, paths)
+    routes = _detect_routes(paths, root, read_source=read_source)
+    models = _detect_models(paths, root, read_source=read_source)
+
+    symbols = []
+    imports = []
+    calls = []
+    entrypoints = []
+    for pth in paths:
+        lp = pth.lower()
+        name = PurePosixPath(pth).name.lower()
+        if name in {
+            "main.py",
+            "app.py",
+            "server.py",
+            "manage.py",
+            "index.ts",
+            "index.tsx",
+            "index.js",
+        }:
+            entrypoints.append(
+                {
+                    "file": pth,
+                    "kind": "entrypoint",
+                    "evidence": "filename convention",
+                    "confidence": "medium",
+                }
+            )
+        if lp.endswith(".py"):
+            text = read_source(pth, 120_000)
+            if not text:
+                continue
+            sym, imps, py_calls = _python_symbols_and_imports(text, pth)
+            symbols.extend(sym)
+            imports.extend(imps)
+            calls.extend(py_calls)
+        elif lp.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")):
+            text = read_source(pth, 120_000)
+            if not text:
+                continue
+            sym, imps, js_calls = _js_symbols_and_imports(text, pth)
+            symbols.extend(sym)
+            imports.extend(imps)
+            calls.extend(js_calls)
+
+    api_calls = _detect_api_calls(paths, root, read_source=read_source)
+    graph = _build_graph(
+        paths=paths,
+        imports=imports,
+        routes=routes,
+        models=models,
+        entrypoints=entrypoints,
+        calls=calls,
+        symbols=symbols,
+        api_calls=api_calls,
+    )
+    return {
+        "frameworks": frameworks,
+        "routes": routes,
+        "models": models,
+        "entrypoints": entrypoints,
+        "symbols": symbols,
+        "imports": imports,
+        "calls": calls,
+        "api_calls": api_calls,
+        "manifests": manifests,
+        "graph": graph,
+    }

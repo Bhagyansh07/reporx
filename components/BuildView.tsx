@@ -120,13 +120,7 @@ export default function BuildView({ onNavigate }: { onNavigate: (view: ViewKey) 
         code="Step by step"
         title="Turn your idea into a build report"
         description="Write what you want to build. RepoRx makes a simple plan, runs a safe demo build, and shows a clear pass/fail report. No AI key needed for demo."
-        aside={
-          activeProject ? (
-            <Badge tone="accent">Project: {activeProject.name}</Badge>
-          ) : (
-            <Badge tone="warn">No project selected</Badge>
-          )
-        }
+        aside={activeProject && <Badge tone="accent">Project: {activeProject.name}</Badge>}
       />
 
       <div className="step-strip">
@@ -194,7 +188,7 @@ export default function BuildView({ onNavigate }: { onNavigate: (view: ViewKey) 
               </Field>
               <Field label="Project">
                 <div className="project-picked">
-                  <strong>{activeProject?.name ?? 'No project selected'}</strong>
+                  <strong>{activeProject?.name}</strong>
                   <button type="button" className="link-btn" onClick={() => onNavigate('projects')}>
                     {activeProject ? 'Change' : 'Choose project'}
                   </button>

@@ -35,6 +35,34 @@ def test_verify_webhook_signature_false_without_secret(monkeypatch):
     assert verify_webhook_signature(b"{}", "sha256=abc") is False
 
 
+def test_diff_reports_new_source_line_and_skips_removed_lines():
+    out = analyze_pr_changes(
+        {
+            "changed_files": [
+                {
+                    "filename": "app.py",
+                    "patch": "@@ -20,2 +25,2 @@\n context\n-print('removed')\n+print('added')",
+                }
+            ]
+        }
+    )
+    assert [f["line"] for f in out["findings"]] == [26]
+    assert out["findings"][0]["patch_line"] == 4
+
+
+def test_incomplete_pr_diff_requires_review():
+    out = analyze_pr_changes(
+        {
+            "reported_changed_files_count": 120,
+            "changed_files": [
+                {"filename": "unavailable.py", "changes": 3, "patch": ""},
+            ],
+        }
+    )
+    assert out["coverage"] == "partial"
+    assert out["merge_guard"]["recommendation"] == "review"
+
+
 def test_verify_webhook_signature_accepts_valid_hmac(monkeypatch):
     monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", "topsecret")
     clear_settings_cache()

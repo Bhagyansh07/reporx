@@ -2,101 +2,158 @@
 @tailwind components;
 @tailwind utilities;
 
-:root,
-[data-surface='editorial'] {
+:root {
   color-scheme: light;
   --bg-page: #f5f4ee;
-  --surface-main: #ffffff;
-  --surface-elevated: #ffffff;
+  --surface-main: #fff;
+  --surface-elevated: #fff;
   --surface-secondary: #ecede6;
   --surface-subtle: #efefe9;
-  --surface-overlay: rgba(255, 255, 255, 0.92);
-  --surface-input: #ffffff;
+  --surface-overlay: #fff;
+  --surface-input: #fff;
   --text-primary: #171a16;
   --text-secondary: #62685e;
-  --text-muted: #878d82;
+  --text-muted: #696f63;
   --border: #e0e2d9;
   --border-strong: #c9ccc0;
   --accent: #b6d957;
   --accent-hover: #a5c84b;
   --accent-text: #202819;
-  --accent-soft: rgba(182, 217, 87, 0.22);
-  --accent-border: rgba(132, 166, 39, 0.45);
-  --good: #3c7a52;
-  --good-soft: rgba(60, 122, 82, 0.10);
-  --warn: #9f6d1b;
-  --warn-soft: rgba(215, 169, 95, 0.16);
-  --bad: #b5453a;
-  --bad-soft: rgba(215, 127, 116, 0.15);
-  --info: #5d6759;
-  --info-soft: rgba(98, 104, 94, 0.10);
+  --accent-readable: #506522;
+  --focus-ring: var(--accent-readable);
+  --accent-soft: rgb(182 217 87 / .22);
+  --accent-border: #8fae3d;
+  --glass-surface: rgb(249 249 243 / .78);
+  --glass-border: rgb(98 104 94 / .23);
+  --good: #356b4a;
+  --good-soft: rgb(60 122 82 / .10);
+  --warn: #79521c;
+  --warn-soft: rgb(215 169 95 / .16);
+  --bad: #a13f35;
+  --bad-soft: rgb(215 127 116 / .15);
+  --info: #536347;
+  --info-soft: rgb(98 104 94 / .10);
 
-  /* Architecture category tones (restrained) */
-  --cat-frontend: #4e8061;
-  --cat-api: #a5772a;
-  --cat-backend: #9e5c4e;
-  --cat-data: #6b6a82;
-  --cat-external: #447672;
+  --cat-frontend: #49795d;
+  --cat-api: #946820;
+  --cat-backend: #9f594b;
+  --cat-data: #686480;
+  --cat-external: #47736c;
 
-  --code-bg: #141712;
-  --code-fg: #eef0e7;
-  --code-border: rgba(230, 237, 218, 0.12);
-  --shadow-sm: 0 1px 2px rgba(23, 26, 22, 0.05);
-  --shadow-panel: 0 4px 16px rgba(23, 26, 22, 0.05), 0 1px 2px rgba(23, 26, 22, 0.04);
-  --shadow-overlay: 0 18px 42px rgba(23, 26, 22, 0.14), 0 2px 6px rgba(23, 26, 22, 0.06);
-  --grid-dot: rgba(23, 26, 22, 0.11);
+  --code-bg: #fbfbf7;
+  --code-fg: #283022;
+  --code-border: var(--border);
+  --code-comment: #62685e;
+  --code-keyword: #556824;
+  --code-string: #35704b;
+  --code-number: #93592d;
+  --code-function: #62617b;
+  --code-highlight: #eaf0d8;
+  --shadow-sm: 0 1px 2px rgb(23 27 21 / .05);
+  --shadow-panel: 0 4px 16px rgb(23 27 21 / .05), 0 1px 2px rgb(23 27 21 / .04);
+  --shadow-overlay: 0 18px 42px rgb(23 27 21 / .14), 0 2px 6px rgb(23 27 21 / .06);
+  --grid-dot: rgb(23 27 21 / .13);
 
-  --radius-control: 6px;
+  --radius-control: 8px;
   --radius-input: 8px;
-  --radius-panel: 10px;
+  --radius-panel: 11px;
   --radius-stage: 14px;
 
   --sans: var(--font-sans), 'Geist', system-ui, -apple-system, sans-serif;
   --mono: var(--font-mono), 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
 }
 
-[data-surface='workspace'] {
+:root[data-theme='dark'],
+:root:not([data-theme]) [data-surface='workspace'] {
   color-scheme: dark;
   --bg-page: #10130f;
   --surface-main: #171b15;
   --surface-elevated: #1e241b;
   --surface-secondary: #252c21;
   --surface-subtle: #1a1f18;
-  --surface-overlay: rgba(30, 36, 27, 0.94);
+  --surface-overlay: #1e241b;
   --surface-input: #141812;
   --text-primary: #f1f2e9;
   --text-secondary: #a5ab9b;
-  --text-muted: #7b8374;
-  --border: rgba(230, 237, 218, 0.10);
-  --border-strong: rgba(230, 237, 218, 0.17);
+  --text-muted: #929989;
+  --border: rgb(229 237 220 / .11);
+  --border-strong: rgb(229 237 220 / .22);
   --accent: #c6e96a;
   --accent-hover: #d3f481;
   --accent-text: #141911;
-  --accent-soft: rgba(198, 233, 106, 0.12);
-  --accent-border: rgba(198, 233, 106, 0.34);
+  --accent-readable: var(--accent);
+  --focus-ring: var(--accent-readable);
+  --accent-soft: rgb(198 233 106 / .12);
+  --accent-border: rgb(198 233 106 / .42);
+  --glass-surface: rgb(23 27 21 / .82);
+  --glass-border: rgb(229 237 220 / .16);
   --good: #8db79a;
-  --good-soft: rgba(141, 183, 154, 0.13);
-  --warn: #d7a95f;
-  --warn-soft: rgba(215, 169, 95, 0.13);
-  --bad: #d77f74;
-  --bad-soft: rgba(215, 127, 116, 0.13);
+  --good-soft: rgb(141 183 154 / .13);
+  --warn: #e2c48c;
+  --warn-soft: rgb(215 169 95 / .13);
+  --bad: #ffa397;
+  --bad-soft: rgb(215 127 116 / .13);
   --info: #a5ab9b;
-  --info-soft: rgba(165, 171, 155, 0.12);
+  --info-soft: rgb(165 171 155 / .12);
 
-  /* Architecture category tones (low-saturation, dark-tuned) */
   --cat-frontend: #8db79a;
   --cat-api: #d7a95f;
-  --cat-backend: #c98575;
-  --cat-data: #a6a5bd;
-  --cat-external: #78aba7;
+  --cat-backend: #c58675;
+  --cat-data: #a7a3bb;
+  --cat-external: #84aaa3;
 
   --code-bg: #0c0e0b;
+  --code-border: var(--border);
   --code-fg: #f1f2e9;
-  --code-border: rgba(230, 237, 218, 0.10);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --shadow-panel: 0 4px 18px rgba(0, 0, 0, 0.28);
-  --shadow-overlay: 0 22px 54px rgba(0, 0, 0, 0.56);
-  --grid-dot: rgba(230, 237, 218, 0.10);
+  --code-comment: #a5ab9b;
+  --code-keyword: #c6e96a;
+  --code-string: #8db79a;
+  --code-number: #d7a95f;
+  --code-function: #b8b6c9;
+  --code-highlight: #252c1a;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / .28);
+  --shadow-panel: 0 4px 18px rgb(0 0 0 / .28);
+  --shadow-overlay: 0 22px 54px rgb(0 0 0 / .46);
+  --grid-dot: rgb(229 237 220 / .13);
+}
+
+.atlas-theme-toggle {
+  display: inline-grid;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+}
+
+.atlas-theme-toggle:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+[class~="text-[var(--accent)]"] {
+  color: var(--accent-readable);
+}
+
+.atlas-glass {
+  background: var(--surface-main);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .atlas-glass {
+    background: var(--glass-surface);
+    backdrop-filter: blur(16px);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .atlas-glass {
+    background: var(--surface-main);
+    backdrop-filter: none;
+  }
 }
 
 *,
@@ -106,6 +163,7 @@
 }
 
 html {
+  overflow-x: clip;
   scroll-behavior: smooth;
   min-height: 100%;
 }
@@ -121,7 +179,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 code,
@@ -136,7 +194,7 @@ pre,
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -267,7 +325,7 @@ pre,
   font-weight: 600;
 }
 [data-surface='workspace'] .badge.tone-accent {
-  color: var(--accent);
+  color: var(--accent-readable);
   background: var(--accent-soft);
   border-color: var(--accent-border);
 }
@@ -978,7 +1036,7 @@ pre,
   color: var(--text-muted);
 }
 
-/* React Flow graphite integration */
+/* React Flow integration */
 .reporx-flow .react-flow__pane {
   cursor: grab;
 }
@@ -1005,20 +1063,10 @@ pre,
   fill: var(--text-primary) !important;
 }
 .reporx-flow .react-flow__minimap-mask {
-  fill: rgba(16, 19, 15, 0.72) !important;
+  fill: rgba(18, 18, 18, 0.72) !important;
 }
 .reporx-flow .react-flow__attribution {
   display: none;
-}
-
-@keyframes edge-flow {
-  to {
-    stroke-dashoffset: -24;
-  }
-}
-.edge-animated-flow {
-  stroke-dasharray: 6 6;
-  animation: edge-flow 1.2s linear infinite;
 }
 
 /* Editorial dot-grid stage */

@@ -3,7 +3,9 @@ from __future__ import annotations
 from app.services.intelligence import (
     _build_graph,
     _detect_api_calls,
+    _detect_routes,
     _js_symbols_and_imports,
+    _python_symbols_and_imports,
 )
 
 
@@ -67,6 +69,62 @@ def test_detect_api_calls_and_route_matching(tmp_path):
     ]
     assert api_edges
     assert all(e.get("evidence") for e in api_edges)
+
+
+def test_route_matching_uses_method_and_source_evidence(tmp_path):
+    paths = [
+        "web/api.ts",
+        "backend/app.py",
+        "app/api/Status/route.ts",
+        "server.js",
+    ]
+    contents = {
+        paths[0]: (
+            "export const requestWrite = () => axios.post('/api/items');\n"
+            "export const ambiguous = () => request('/api/items');\n"
+            "export const unhandled = () => fetch('/api/items/extra');\n"
+        ),
+        paths[1]: (
+            "from fastapi import APIRouter\n"
+            "items = APIRouter(prefix='/items')\n"
+            "@items.get('')\n"
+            "def read_items(): ...\n"
+            "@items.post('')\n"
+            "async def write_items(): ...\n"
+        ),
+        paths[2]: "export async function GET() { return Response.json({}); }\n",
+        paths[3]: "router.put('/config', updateConfig);\n",
+    }
+    for name, text in contents.items():
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    routes = _detect_routes(paths, tmp_path)
+    detected = {(route["method"], route["path"]): route for route in routes}
+    assert detected["PUT", "/config"]["line"] == 1
+    assert detected["PUT", "/config"]["handler"] == "updateConfig"
+    assert detected["GET", "/api/Status"]["handler"] == "GET"
+    assert detected["POST", "/items"]["line"] == 5
+    assert detected["POST", "/items"]["handler_line"] == 6
+
+    calls = _detect_api_calls(paths, tmp_path)
+    assert [call["method"] for call in calls] == ["POST", "ANY", "GET"]
+    symbols, _, _ = _python_symbols_and_imports(contents[paths[1]], paths[1])
+    graph = _build_graph(paths, [], routes, [], [], symbols=symbols, api_calls=calls)
+    linked = [edge for edge in graph["edges"] if edge["kind"] == "resolves-to-route"]
+    assert [(edge["to"], edge["line"], edge["inferred"]) for edge in linked] == [
+        ("route:POST:/items:backend/app.py", 1, True),
+    ]
+    assert any(
+        edge["from"] == linked[0]["to"]
+        and edge["to"] == "sym:backend/app.py:write_items:6"
+        and edge["kind"] == "handled-by"
+        and not edge["inferred"]
+        for edge in graph["edges"]
+    )
+    unresolved = {edge["evidence"] for edge in graph["edges"] if edge["kind"] == "unresolved"}
+    assert unresolved == {"ambiguous-route-match", "no-route-match"}
 
 
 def test_tsx_components_and_jsx_usage_are_extracted():

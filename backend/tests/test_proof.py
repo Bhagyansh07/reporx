@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import os
 import uuid
+import zipfile
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import psycopg
 import pytest
@@ -13,11 +17,81 @@ from app.core.config import clear_settings_cache, get_settings
 from app.core.security import mint_demo_token
 from app.db.session import reset_database_state
 from app.main import create_app
+from app.models.run import RunNode
+from app.services import proof
 from app.services.audit import GENESIS_HASH
+from app.services.proof import compute_checks
 
 TEST_DB = os.environ.get("REPORX_TEST_DATABASE_URL")
 
 BRIEF = "Build a clinic booking app where patients book a doctor slot."
+
+
+def test_security_proof_requires_completed_scanner_evidence() -> None:
+    gate = RunNode(key="security_gate", status="passed")
+    scan = {
+        "source": "scan",
+        "status": "passed",
+        "scanners": [
+            {"name": "builtin-sast", "status": "ran", "real": True},
+            {"name": "gitleaks-import", "status": "ran", "real": True},
+            {"name": "osv-scanner", "status": "not_run", "real": False},
+        ],
+    }
+    gate.evidence = [scan]
+    for expected in ("fail", "pass"):
+        checks, _, _, _ = compute_checks(
+            run_id=uuid.uuid4(),
+            brief=BRIEF,
+            nodes=[gate],
+            chain_ok=True,
+            findings=[],
+            audit_count=1,
+        )
+        assert next(check["status"] for check in checks if check["id"] == "security") == expected
+        scan["scanners"][-1].update(status="ran", real=True)
+
+
+async def test_bundle_uses_current_key_and_checks_full_payload_manifest(monkeypatch) -> None:
+    run = SimpleNamespace(
+        id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        status="queued",
+        brief="",
+        mode="dry",
+        readiness=0,
+        proof_score=0,
+        started_at=None,
+        finished_at=None,
+        parent_run_id=None,
+    )
+    report = SimpleNamespace(key_id="hmac-sha256-demo", score=0, checks=[])
+    monkeypatch.setattr(proof, "get_run", AsyncMock(return_value=run))
+    monkeypatch.setattr(proof, "list_nodes", AsyncMock(return_value=[]))
+    monkeypatch.setattr(proof, "latest_proof", AsyncMock(return_value=report))
+    monkeypatch.setattr(proof, "list_audit", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        proof,
+        "verify_chain",
+        AsyncMock(
+            return_value={
+                "chain_ok": True,
+                "head_hash": GENESIS_HASH,
+            }
+        ),
+    )
+    monkeypatch.setattr(proof, "_bundle_key", lambda: (b"isolated test signing key", "hmac-sha256"))
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = []
+    session = SimpleNamespace(execute=AsyncMock(return_value=result))
+
+    bundle, _, _ = await proof.build_bundle(session, tenant_id=uuid.uuid4(), run_id=run.id)
+    assert proof.verify_bundle(bundle)["valid"] is True
+
+    changed = io.BytesIO(bundle)
+    with zipfile.ZipFile(changed, "a") as archive:
+        archive.writestr("unlisted.txt", "outside the manifest")
+    assert proof.verify_bundle(changed.getvalue())["valid"] is False
 
 
 def _make_client(*, database_url: str | None = None) -> TestClient:

@@ -28,10 +28,11 @@ export function SystemNode({ data, selected }: NodeProps<Node<SystemNodePayload>
 
   return (
     <div
-      className={`group relative w-[216px] rounded-[8px] border px-3 py-2.5 text-left transition-all duration-150 ${
+      data-focused={selected || data.highlighted}
+      className={`atlas-map-node group relative w-[216px] border px-3 py-2.5 text-left transition-[opacity,border-color] duration-150 ${
         selected || data.highlighted
-          ? 'border-[var(--accent)] bg-[var(--surface-elevated)] shadow-[0_0_0_1px_var(--accent),0_10px_24px_rgba(0,0,0,0.45)]'
-          : 'border-[var(--border-strong)] bg-[var(--surface-main)] shadow-[0_4px_14px_rgba(0,0,0,0.28)] hover:border-[var(--text-muted)]'
+          ? 'border-[var(--accent)] bg-[var(--surface-elevated)]'
+          : 'border-[var(--workspace-rule)] bg-[var(--surface-main)] hover:border-[var(--text-muted)]'
       } ${data.dimmed ? 'opacity-30' : 'opacity-100'}`}
     >
       <Handle
@@ -41,12 +42,12 @@ export function SystemNode({ data, selected }: NodeProps<Node<SystemNodePayload>
       />
 
       <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
+        <span className="inline-flex items-center gap-1.5 text-[10px] tracking-wide text-[var(--text-secondary)]">
           <span
             className="h-2 w-2 rounded-full"
             style={{ backgroundColor: meta.color }}
           />
-          <span>{data.isCluster ? `${meta.label} group` : data.raw.kind}</span>
+          <span>{data.isCluster ? 'Layer' : data.raw.kind}</span>
         </span>
 
         <div className="flex items-center gap-1">
@@ -63,7 +64,7 @@ export function SystemNode({ data, selected }: NodeProps<Node<SystemNodePayload>
         </div>
       </div>
 
-      <div className="mt-1.5 truncate font-mono text-[12px] font-semibold text-[var(--text-primary)]">
+      <div title={data.raw.label} className="mt-1.5 truncate font-mono text-[12px] font-semibold text-[var(--text-primary)]">
         {data.raw.label}
       </div>
 
@@ -81,7 +82,7 @@ export function SystemNode({ data, selected }: NodeProps<Node<SystemNodePayload>
               e.stopPropagation();
               data.onToggleCluster?.(data.layer);
             }}
-            className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-[var(--border)] bg-[var(--surface-secondary)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--accent)] hover:border-[var(--accent-border)]"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-[var(--accent)] hover:bg-[var(--surface-secondary)]"
           >
             <Expand className="h-2.5 w-2.5" />
             <span>Expand</span>

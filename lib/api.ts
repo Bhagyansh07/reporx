@@ -12,6 +12,7 @@ import type {
   Finding,
   Health,
   ImportFileResponse,
+  ImportDiff,
   ImportRecord,
   ImportTreeResponse,
   IsolationCheck,
@@ -75,19 +76,32 @@ interface RequestOptions {
   token?: string | null;
   form?: FormData;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 async function request(path: string, options: RequestOptions = {}): Promise<Response> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
-  return fetch(`${API_BASE}/api${path}`, {
-    method: options.method ?? (options.body !== undefined || options.form ? 'POST' : 'GET'),
-    headers,
-    body: options.form ?? (options.body !== undefined ? JSON.stringify(options.body) : undefined),
-    signal: options.signal,
-    cache: 'no-store',
-  });
+
+  const controller = options.signal ? null : new AbortController();
+  const timeoutMs = options.timeoutMs ?? 45000;
+  const timer =
+    controller && timeoutMs > 0
+      ? globalThis.setTimeout(() => controller.abort(new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s.`)), timeoutMs)
+      : null;
+
+  try {
+    return await fetch(`${API_BASE}/api${path}`, {
+      method: options.method ?? (options.body !== undefined || options.form ? 'POST' : 'GET'),
+      headers,
+      body: options.form ?? (options.body !== undefined ? JSON.stringify(options.body) : undefined),
+      signal: options.signal ?? controller?.signal,
+      cache: 'no-store',
+    });
+  } finally {
+    if (timer !== null) globalThis.clearTimeout(timer);
+  }
 }
 
 async function parseError(response: Response): Promise<ApiError> {
@@ -205,7 +219,9 @@ export const api = {
     token: string,
     body: { project_id: string; brief: string; template?: string | null; mode?: string },
   ): Promise<{ run_id: string }> {
-    return request('/runs', { token, body }).then(asJson<{ run_id: string }>);
+    return request('/runs', { token, body, timeoutMs: 90000 }).then(
+      asJson<{ run_id: string }>,
+    );
   },
 
   run(token: string, runId: string): Promise<Run> {
@@ -384,6 +400,7 @@ export const api = {
       token,
       method: 'POST',
       body,
+      timeoutMs: 120000,
     }).then(asJson<AIReviewResponse>);
   },
 
@@ -400,6 +417,16 @@ export const api = {
       token,
       method: 'POST',
     }).then(asJson<{ message?: string; diff?: string; applied?: boolean; status?: string }>);
+  },
+
+  fixPrompt(
+    token: string,
+    findingId: string,
+  ): Promise<{ prompt: string; target_files: string[] }> {
+    return request(`/security/findings/${findingId}/fix-prompt`, {
+      token,
+      method: 'POST',
+    }).then(asJson<{ prompt: string; target_files: string[] }>);
   },
 
   getProjectSbom(token: string, projectId: string): Promise<SbomReport> {
@@ -460,12 +487,29 @@ export const api = {
     );
   },
 
+  diffImports(
+    token: string,
+    projectId: string,
+    baseId?: string | null,
+    headId?: string | null,
+  ): Promise<ImportDiff> {
+    const params = new URLSearchParams();
+    if (baseId) params.set('base_id', baseId);
+    if (headId) params.set('head_id', headId);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return request(`/projects/${projectId}/imports/diff${qs}`, { token }).then(
+      asJson<ImportDiff>,
+    );
+  },
+
   uploadImport(token: string, projectId: string, file: File): Promise<ImportRecord> {
     const form = new FormData();
     form.append('file', file);
-    return request(`/projects/${projectId}/imports/upload`, { token, form }).then(
-      asJson<ImportRecord>,
-    );
+    return request(`/projects/${projectId}/imports/upload`, {
+      token,
+      form,
+      timeoutMs: 120000,
+    }).then(asJson<ImportRecord>);
   },
 
   githubImport(
@@ -478,6 +522,7 @@ export const api = {
       token,
       method: 'POST',
       body: { url, ref: ref || null },
+      timeoutMs: 120000,
     }).then(asJson<ImportRecord>);
   },
 };
@@ -492,17 +537,46 @@ export function errorMessage(error: unknown): string {
     if (error.status === 429 && error.retryAfter) {
       return `${error.message} Retry in ${error.retryAfter}s.`;
     }
-    if (error.status === 503) {
-      return `${error.message} The zero-key preview is still available.`;
+    return error.message;
+  }
+  if (error instanceof Error) {
+    if (error.name === 'AbortError') {
+      return 'Request timed out waiting for the backend server.';
     }
     return error.message;
   }
-  if (error instanceof Error) return error.message;
   return 'Something went wrong.';
 }
 
+export interface ResolvedSupabaseAuth {
+  configured: boolean;
+  url: string | null;
+  anonKey: string | null;
+  demoMode: boolean;
+}
 
-export function exportRunReportUrl(runId: string, format: 'html'|'json' = 'html'): string {
+export function resolveSupabaseAuth(
+  authMeta?: MetaConfig['auth'] | { supabase_url?: string | null; supabase_anon_key?: string | null; demo_mode?: boolean; provider?: string } | null,
+  fallbackDemoMode = true,
+): ResolvedSupabaseAuth {
+  const url =
+    authMeta?.supabase_url?.trim() ||
+    (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').trim() ||
+    null;
+  const anonKey =
+    authMeta?.supabase_anon_key?.trim() ||
+    (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '').trim() ||
+    null;
+  return {
+    configured: Boolean(url && anonKey),
+    url,
+    anonKey,
+    demoMode: authMeta?.demo_mode ?? fallbackDemoMode,
+  };
+}
+
+
+export function exportRunReportUrl(runId: string, format: 'html'|'json'|'pdf' = 'html'): string {
   return `${API_BASE}/api/runs/${runId}/report?format=${format}`;
 }
 export function exportFindingsUrl(runId: string, format: 'json'|'sarif' = 'json'): string {
@@ -511,3 +585,24 @@ export function exportFindingsUrl(runId: string, format: 'json'|'sarif' = 'json'
 export function sbomUrl(projectId: string): string {
   return `${API_BASE}/api/projects/${projectId}/sbom`;
 }
+
+export async function downloadAuthorizedFile(
+  token: string | null,
+  path: string,
+  filename: string,
+): Promise<void> {
+  const response = await request(path, { token });
+  if (!response.ok) throw await parseError(response);
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+
+

@@ -1,6 +1,9 @@
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
+import { ThemeProvider, ThemeScript } from '../lib/theme';
 import './globals.css';
+import './atlas.css';
+import './atlas-workspace.css';
 
 // Self-hosted so `next build` never depends on fonts.googleapis.com (CI was
 // failing on transient Google Fonts outages). One variable file per family.
@@ -29,7 +32,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport = {
-  themeColor: '#F5F4EE',
+  themeColor: '#f5f4ee',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -39,7 +42,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={`${sans.variable} ${mono.variable}`}
       suppressHydrationWarning
     >
-      <body>{children}</body>
+      <head><ThemeScript /></head>
+      <body><ThemeProvider>{children}</ThemeProvider></body>
     </html>
   );
 }

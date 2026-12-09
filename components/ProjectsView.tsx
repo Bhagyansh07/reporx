@@ -7,20 +7,23 @@ import {
   FileArchive,
   FolderGit2,
   GitBranch,
+  GitCompareArrows,
   GitFork,
   Network,
   Plus,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
+import { api } from '../lib/api';
 import { useWorkspace } from '../lib/workspace';
-import type { ViewKey } from '../lib/types';
-import { Badge, Button, Empty, formatBytes, formatDate, toneForStatus } from './ui';
+import type { ImportDiff, ViewKey } from '../lib/types';
+import { Badge, Button, formatBytes, formatDate, toneForStatus } from './ui';
 import { AnalysisProgressView } from './workspace/AnalysisProgressView';
 
 export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKey) => void }) {
   const {
-    mode,
+    status,
+    token,
     projects,
     activeProjectId,
     activeProject,
@@ -34,8 +37,10 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
     importGithubRepo,
     uploadZipArchive,
     dismissAnalysis,
+    openCodeFile,
   } = useWorkspace();
 
+  const [method, setMethod] = useState<'github' | 'zip'>('github');
   const [githubUrl, setGithubUrl] = useState('');
   const [githubRef, setGithubRef] = useState('');
   const [githubErr, setGithubErr] = useState<string | null>(null);
@@ -47,10 +52,46 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
 
   const [newProjectName, setNewProjectName] = useState('');
   const [showNewProject, setShowNewProject] = useState(false);
+  const [diffBaseId, setDiffBaseId] = useState('');
+  const [diffHeadId, setDiffHeadId] = useState('');
+  const [diffResult, setDiffResult] = useState<ImportDiff | null>(null);
+  const [diffBusy, setDiffBusy] = useState(false);
+  const [diffErr, setDiffErr] = useState<string | null>(null);
   const autoOpenedRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!analysisState?.active || !analysisState.completed || analysisState.error) return;
+    setDiffResult(null);
+    setDiffErr(null);
+    if (imports.length >= 2) {
+      setDiffHeadId(imports[0].id);
+      setDiffBaseId(imports[1].id);
+    } else {
+      setDiffHeadId('');
+      setDiffBaseId('');
+    }
+  }, [activeProjectId, imports]);
+
+  const handleCompareImports = async () => {
+    if (!token || !activeProjectId) return;
+    setDiffBusy(true);
+    setDiffErr(null);
+    try {
+      const res = await api.diffImports(
+        token,
+        activeProjectId,
+        diffBaseId || undefined,
+        diffHeadId || undefined,
+      );
+      setDiffResult(res);
+    } catch (e: unknown) {
+      setDiffErr(e instanceof Error ? e.message : 'Failed to diff snapshots.');
+    } finally {
+      setDiffBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!analysisState?.active || !analysisState.completed || analysisState.error || analysisState.quarantined) return;
     const nodeCount = intelligence?.graph?.nodes?.length ?? 0;
     if (nodeCount <= 0) return;
     const key = `${analysisState.sourceLabel}:${nodeCount}:${analysisState.fileCount}`;
@@ -142,214 +183,91 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
   };
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="atlas-intake mx-auto max-w-[1160px] space-y-7">
+      <section className="atlas-intake-cover" aria-labelledby="intake-title">
         <div>
-          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--accent)]">
-            Home / Import
-          </p>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)] sm:text-3xl">
-            Import a repository to map its architecture.
-          </h1>
-          <p className="mt-1.5 max-w-2xl text-[13.5px] text-[var(--text-secondary)]">
-            Connect a public GitHub repository or upload a project ZIP archive. RepoRx extracts static AST symbols, resolves imports, and builds your System Map.
-          </p>
+          <h1 id="intake-title">Import a repository.</h1>
+          <p>Start with a public GitHub URL or a ZIP archive. RepoRx indexes the source and maps its architecture.</p>
         </div>
-
         {intelligence?.graph?.nodes?.length ? (
-          <Button variant="primary" onClick={() => onNavigate('architecture')}>
+          <Button variant="subtle" onClick={() => onNavigate('architecture')}>
             <Network className="h-4 w-4" />
             <span>Open System Map</span>
-            <ArrowRight className="h-4 w-4" />
           </Button>
         ) : null}
-      </div>
+      </section>
 
-      {/* Primary Import Grid */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Import from GitHub */}
-        <form
-          onSubmit={(e) => void handleGithubSubmit(e)}
-          className="flex flex-col justify-between rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-6"
-        >
-          <div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-[8px] border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-primary)]">
-                  <GitFork className="h-4 w-4" />
-                </div>
-                <div>
-                  <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-                    Import from GitHub
-                  </h2>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Public HTTPS repository URL and optional branch/tag
-                  </p>
-                </div>
-              </div>
-              <Badge tone="info">GitHub</Badge>
-            </div>
+      <div className="atlas-intake-columns">
+        <section className="atlas-import-methods" aria-label="Repository source">
+          <div className="atlas-import-switch" role="group" aria-label="Import method">
+            <button type="button" aria-pressed={method === 'github'} onClick={() => setMethod('github')}><GitFork size={15} /> GitHub</button>
+            <button type="button" aria-pressed={method === 'zip'} onClick={() => setMethod('zip')}><FileArchive size={15} /> ZIP archive</button>
+          </div>
 
-            <div className="mt-5 space-y-3.5">
+          {method === 'github' ? (
+            <form onSubmit={(event) => void handleGithubSubmit(event)} className="atlas-import-card">
               <div>
-                <label className="field-label" htmlFor="import-gh-url">
-                  Repository URL
-                </label>
-                <input
-                  id="import-gh-url"
-                  type="url"
-                  className="input mt-1.5 font-mono text-[13px]"
-                  value={githubUrl}
-                  onChange={(e) => {
-                    setGithubUrl(e.target.value);
-                    if (githubErr) setGithubErr(null);
-                  }}
-                  placeholder="https://github.com/owner/repository"
-                  autoComplete="off"
-                />
+                <label className="field-label" htmlFor="import-gh-url">Repository URL</label>
+                <input id="import-gh-url" type="url" className="input mt-1.5 font-mono"
+                  value={githubUrl} onChange={(event) => { setGithubUrl(event.target.value); if (githubErr) setGithubErr(null); }}
+                  placeholder="https://github.com/owner/repository" autoComplete="off" />
               </div>
-
               <div>
                 <label className="field-label" htmlFor="import-gh-ref">
                   Branch or tag <span className="font-normal text-[var(--text-muted)]">(optional)</span>
                 </label>
                 <div className="relative mt-1.5">
                   <GitBranch className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-                  <input
-                    id="import-gh-ref"
-                    className="input pl-9 font-mono text-[13px]"
-                    value={githubRef}
-                    onChange={(e) => setGithubRef(e.target.value)}
-                    placeholder="main"
-                    autoComplete="off"
-                  />
+                  <input id="import-gh-ref" className="input pl-9 font-mono" value={githubRef}
+                    onChange={(event) => setGithubRef(event.target.value)} placeholder="Default branch" autoComplete="off" />
                 </div>
               </div>
-
-              {githubErr && (
-                <p className="inline-error">{githubErr}</p>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-6 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
-            <span className="text-xs text-[var(--text-muted)]">
-              {mode === 'db' ? 'Auto-creates project if none selected' : 'Requires configured backend DB'}
-            </span>
-            <Button type="submit" variant="primary" disabled={!githubUrl.trim()} loading={busy === 'import:github'}>
-              <span>Import &amp; Analyze</span>
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </form>
-
-        {/* Upload a ZIP */}
-        <div className="flex flex-col justify-between rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-6">
-          <div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-[8px] border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--accent)]">
-                  <FileArchive className="h-4 w-4" />
-                </div>
-                <div>
-                  <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-                    Upload a ZIP Archive
-                  </h2>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Local project archive (.zip up to 25 MB / 500 files)
-                  </p>
-                </div>
+              {githubErr && <p className="inline-error" role="alert">{githubErr}</p>}
+              <div className="atlas-import-actions">
+                <Button type="submit" variant="primary" disabled={status === 'loading' || !githubUrl.trim()} loading={busy === 'import:github'}>
+                  <span>Import &amp; Analyze</span><ArrowRight className="h-4 w-4" />
+                </Button>
               </div>
-              <Badge tone="neutral">Archive</Badge>
-            </div>
-
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOver(true);
-              }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOver(false);
-                const dropped = e.dataTransfer.files?.[0] ?? null;
-                handleFilePick(dropped);
-              }}
-              className={`mt-5 flex min-h-[148px] flex-col items-center justify-center rounded-[8px] border border-dashed p-5 text-center transition ${
-                dragOver
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                  : 'border-[var(--border-strong)] bg-[var(--bg-page)] hover:border-[var(--accent-border)]'
-              }`}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".zip,application/zip"
-                className="hidden"
-                onChange={(e) => handleFilePick(e.target.files?.[0] ?? null)}
-              />
-              <UploadCloud className="h-6 w-6 text-[var(--text-muted)]" strokeWidth={1.6} />
-              {pickedFile ? (
-                <div className="mt-2 space-y-1">
-                  <div className="flex items-center justify-center gap-1.5 font-mono text-xs font-semibold text-[var(--text-primary)]">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-[var(--good)]" />
-                    <span>{pickedFile.name}</span>
-                  </div>
-                  <p className="font-mono text-[11px] text-[var(--text-muted)]">
-                    {formatBytes(pickedFile.size)} · Ready to upload
-                  </p>
-                </div>
-              ) : (
-                <div className="mt-2 space-y-1">
-                  <p className="text-xs font-medium text-[var(--text-primary)]">
-                    Drop your project <code className="mono">.zip</code> here
-                  </p>
-                  <p className="text-[11.5px] text-[var(--text-muted)]">
-                    Secrets are scanned and redacted before storage
-                  </p>
-                </div>
-              )}
-
-              <Button
-                size="sm"
-                variant="subtle"
-                className="mt-3"
-                onClick={() => fileInputRef.current?.click()}
+            </form>
+          ) : (
+            <div className="atlas-import-card">
+              <div className="atlas-drop-area" data-active={dragOver}
+                onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(event) => { event.preventDefault(); setDragOver(false); handleFilePick(event.dataTransfer.files?.[0] ?? null); }}
               >
-                {pickedFile ? 'Choose another file' : 'Browse .zip file'}
-              </Button>
+                <input ref={fileInputRef} type="file" accept=".zip,application/zip" className="hidden"
+                  onChange={(event) => handleFilePick(event.target.files?.[0] ?? null)} />
+                {pickedFile ? <CheckCircle2 size={20} className="text-[var(--good)]" /> : <UploadCloud size={20} />}
+                <div className="min-w-0">
+                  <div className="break-all font-medium">{pickedFile?.name ?? 'Drop a project archive here'}</div>
+                  <p className="text-xs text-[var(--text-muted)]">{pickedFile ? `${formatBytes(pickedFile.size)} · Ready to upload` : 'ZIP archive up to 25 MB or 500 files.'}</p>
+                </div>
+                <Button size="sm" variant="subtle" onClick={() => fileInputRef.current?.click()}>
+                  {pickedFile ? 'Choose another file' : 'Browse ZIP files'}
+                </Button>
+              </div>
+              {zipErr && <p className="inline-error" role="alert">{zipErr}</p>}
+              <div className="atlas-import-actions">
+                <Button variant="primary" disabled={status === 'loading' || !pickedFile} loading={busy === 'import:zip'} onClick={() => void handleZipSubmit()}>
+                  <span>Upload &amp; Analyze</span><ArrowRight className="h-4 w-4" />
+                </Button>
+                <p className="text-xs text-[var(--text-muted)]">Potential secrets are scanned and redacted before storage.</p>
+              </div>
             </div>
-
-            {zipErr && <p className="inline-error mt-3">{zipErr}</p>}
-          </div>
-
-          <div className="mt-6 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
-            <span className="text-xs text-[var(--text-muted)]">
-              Python, TypeScript, JavaScript, Prisma
-            </span>
-            <Button
-              variant="primary"
-              disabled={!pickedFile}
-              loading={busy === 'import:zip'}
-              onClick={() => void handleZipSubmit()}
-            >
-              <span>Upload &amp; Analyze</span>
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-      </div>
+          )}
+        </section>
 
       {/* Projects & Imports */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.2fr_1fr]">
-        <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)]">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3.5">
+      <div className="atlas-intake-history grid min-w-0 grid-cols-1 gap-5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] py-3.5">
             <div className="flex items-center gap-2.5">
               <FolderGit2 className="h-4 w-4 text-[var(--text-muted)]" />
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
                 Projects
               </h2>
-              <Badge tone="neutral">{projects.length}</Badge>
+              {projects.length > 0 && <Badge tone="neutral">{projects.length}</Badge>}
             </div>
             <Button
               size="sm"
@@ -367,7 +285,8 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
               className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-page)] px-5 py-3"
             >
               <input
-                className="input flex-1 min-w-[200px]"
+                className="input flex-1 min-w-[150px]"
+                aria-label="Project name"
                 value={newProjectName}
                 onChange={(e) => setNewProjectName(e.target.value)}
                 placeholder="Project name (e.g. payments-api)"
@@ -384,11 +303,9 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
             </form>
           )}
 
-          <div className="p-4">
+          <div className="py-4">
             {projects.length === 0 ? (
-              <Empty title="No projects yet">
-                Import a GitHub repository or ZIP archive above to create your first workspace project.
-              </Empty>
+              <p className="text-sm text-[var(--text-muted)]">Imported repositories will appear here.</p>
             ) : (
               <div className="divide-y divide-[var(--border)]">
                 {projects.map((proj) => {
@@ -396,22 +313,21 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
                   return (
                     <div
                       key={proj.id}
-                      onClick={() => void selectProject(proj.id)}
-                      className={`flex cursor-pointer items-center justify-between gap-3 rounded-[6px] px-3 py-2.5 transition ${
+                      className={`flex items-center justify-between gap-3 rounded-[6px] px-3 py-2.5 transition ${
                         isActive ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--surface-elevated)]'
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                      <button type="button" onClick={() => void selectProject(proj.id)} className="min-w-0 text-left" aria-pressed={isActive}>
+                        <span className="flex min-w-0 items-center gap-2">
                           <span className="truncate text-sm font-medium text-[var(--text-primary)]">
                             {proj.name}
                           </span>
                           {isActive && <Badge tone="accent">active</Badge>}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                        </span>
+                        <span className="mt-0.5 block font-mono text-[11px] text-[var(--text-muted)]">
                           Created {formatDate(proj.created_at)}
-                        </div>
-                      </div>
+                        </span>
+                      </button>
                       <div className="flex items-center gap-2">
                         <Button
                           size="sm"
@@ -445,44 +361,125 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
           </div>
         </div>
 
-        {/* Recorded Imports */}
-        <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-5">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-            {activeProject ? `Imports · ${activeProject.name}` : 'Recorded Imports'}
-          </h2>
-          {imports.length === 0 ? (
-            <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">
-              No imports recorded for this project yet. Use GitHub or ZIP import above to index source code.
-            </p>
-          ) : (
-            <div className="mt-3 space-y-2">
-              {imports.slice(0, 6).map((imp) => (
-                <div
-                  key={imp.id}
-                  className="flex items-center justify-between gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5"
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-mono text-xs font-medium text-[var(--text-primary)]">
-                      {imp.source ?? imp.kind}
+        {activeProject && (
+          <div className="min-w-0 py-3.5">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Imports &middot; {activeProject.name}
+            </h2>
+            {imports.length === 0 ? (
+              <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+                Import a GitHub repository or ZIP archive to index this project.
+              </p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {imports.slice(0, 6).map((imp) => (
+                  <div
+                    key={imp.id}
+                    className="flex items-center justify-between gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-mono text-xs font-medium text-[var(--text-primary)]">
+                        {imp.source ?? imp.kind}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                        {imp.file_count} files · {formatBytes(imp.total_bytes)}
+                        {imp.languages?.length ? ` · ${imp.languages.join(', ')}` : ''}
+                      </div>
+                      {(imp.status === 'quarantined' || imp.secret_findings > 0 || imp.taint_findings > 0) && (
+                        <div className="mt-1 text-[11px] leading-relaxed text-[var(--warn)]">
+                          Safety scan: {imp.status === 'quarantined' ? 'quarantined' : 'findings recorded'}
+                          {imp.secret_findings > 0 ? ` · ${imp.secret_findings} secret finding(s) redacted` : ''}
+                          {imp.taint_findings > 0 ? ` · ${imp.taint_findings} taint finding(s)` : ''}. No secret values are shown.
+                        </div>
+                      )}
                     </div>
-                    <div className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">
-                      {imp.file_count} files · {formatBytes(imp.total_bytes)}
-                      {imp.languages?.length ? ` · ${imp.languages.join(', ')}` : ''}
+                    <Badge tone={toneForStatus(imp.status)}>{imp.status}</Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {imports.length >= 2 && (
+              <div className="mt-4 border-t border-[var(--border)] pt-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                    <GitCompareArrows className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    <span>Compare Snapshots</span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="subtle"
+                    loading={diffBusy}
+                    onClick={() => void handleCompareImports()}
+                  >
+                    Diff Versions
+                  </Button>
+                </div>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <select
+                    aria-label="Base snapshot"
+                    value={diffBaseId}
+                    onChange={(e) => setDiffBaseId(e.target.value)}
+                    className="input min-w-0 w-full !py-1.5 !px-2.5 text-[11.5px]"
+                  >
+                    {imports.map((imp) => (
+                      <option key={imp.id} value={imp.id}>
+                        Base: {imp.source ?? imp.kind} ({imp.file_count} files)
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Head snapshot"
+                    value={diffHeadId}
+                    onChange={(e) => setDiffHeadId(e.target.value)}
+                    className="input min-w-0 w-full !py-1.5 !px-2.5 text-[11.5px]"
+                  >
+                    {imports.map((imp) => (
+                      <option key={imp.id} value={imp.id}>
+                        Head: {imp.source ?? imp.kind} ({imp.file_count} files)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {diffErr && <p className="inline-error mt-2">{diffErr}</p>}
+                {diffResult && (
+                  <div className="mt-2.5 space-y-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                      <Badge tone="good">+{diffResult.summary.added ?? 0} added</Badge>
+                      <Badge tone="warn">~{diffResult.summary.modified ?? diffResult.summary.changed ?? 0} modified</Badge>
+                      <Badge tone="bad">-{diffResult.summary.removed ?? 0} removed</Badge>
+                      <span className="text-[var(--text-muted)]">
+                        Δ {diffResult.bytes_delta >= 0 ? '+' : ''}
+                        {diffResult.bytes_delta} B
+                      </span>
                     </div>
-                    {(imp.status === 'quarantined' || imp.secret_findings > 0 || imp.taint_findings > 0) && (
-                      <div className="mt-1 text-[11px] leading-relaxed text-[var(--warn)]">
-                        Safety scan: {imp.status === 'quarantined' ? 'quarantined' : 'findings recorded'}
-                        {imp.secret_findings > 0 ? ` · ${imp.secret_findings} secret finding(s) redacted` : ''}
-                        {imp.taint_findings > 0 ? ` · ${imp.taint_findings} taint finding(s)` : ''}. No secret values are shown.
+                    {diffResult.files.length > 0 && (
+                      <div className="max-h-36 space-y-1 overflow-y-auto pt-1">
+                        {diffResult.files.slice(0, 25).map((f) => (
+                          <button
+                            key={f.path}
+                            type="button"
+                            onClick={() => {
+                              openCodeFile(f.path, 1);
+                              onNavigate('code_explorer');
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono text-[11px] hover:bg-[var(--surface-main)]"
+                          >
+                            <span className="truncate text-[var(--text-primary)]">{f.path}</span>
+                            <span className="shrink-0 text-[10px] uppercase text-[var(--accent-readable)]">
+                              {f.status}
+                            </span>
+                          </button>
+                        ))}
                       </div>
                     )}
                   </div>
-                  <Badge tone={toneForStatus(imp.status)}>{imp.status}</Badge>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
       </div>
     </div>
   );

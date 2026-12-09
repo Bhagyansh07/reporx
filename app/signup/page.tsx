@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ArrowRight, CheckCircle2 } from 'lucide-react';
 import { SiteShell } from '../../components/site/SiteShell';
-import { api } from '../../lib/api';
+import { api, resolveSupabaseAuth } from '../../lib/api';
 import { SITE } from '../../lib/site';
 
 type AuthMeta = {
@@ -25,29 +25,33 @@ export default function SignupPage() {
   useEffect(() => {
     api
       .meta()
-      .then((m) => setMeta((m as { auth?: AuthMeta }).auth || null))
+      .then((m) => setMeta({ ...(m.auth || {}), demo_mode: m.demo_mode }))
       .catch(() => setMeta(null));
   }, []);
 
-  const supabaseReady = Boolean(
-    meta?.provider === 'supabase' && meta?.supabase_url && meta?.supabase_anon_key,
-  );
+  const supa = resolveSupabaseAuth(meta, meta?.demo_mode ?? true);
+  const supabaseReady = supa.configured;
+  const demoEnabled = supa.demoMode;
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErr(null);
     setMsg(null);
-    if (!supabaseReady) {
-      setErr('Hosted Supabase auth is not configured.');
+    if (!supabaseReady || !supa.url || !supa.anonKey) {
+      setErr(
+        demoEnabled
+          ? 'Hosted Supabase auth is not configured.'
+          : 'Hosted Supabase auth is missing SUPABASE_ANON_KEY / NEXT_PUBLIC_SUPABASE_ANON_KEY.',
+      );
       return;
     }
     setBusy(true);
     try {
-      const res = await fetch(`${meta!.supabase_url}/auth/v1/signup`, {
+      const res = await fetch(`${supa.url}/auth/v1/signup`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          apikey: meta!.supabase_anon_key as string,
+          apikey: supa.anonKey,
         },
         body: JSON.stringify({ email, password }),
       });
@@ -57,6 +61,9 @@ export default function SignupPage() {
       }
       if (data?.access_token) {
         localStorage.setItem('reporx.token', data.access_token);
+        if (data?.refresh_token) {
+          localStorage.setItem('reporx.refresh_token', String(data.refresh_token));
+        }
         setMsg('Account created. Opening workspace...');
         window.location.href = SITE.app;
         return;
@@ -150,21 +157,25 @@ export default function SignupPage() {
             ) : (
               <div className="space-y-4">
                 <div className="font-mono text-[11px] uppercase tracking-wider text-[var(--warn)]">
-                  Hosted Auth Not Configured
+                  {demoEnabled ? 'Hosted Auth Not Configured' : 'Supabase Anon Key Missing'}
                 </div>
                 <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                  Account registration disabled in demo build
+                  {demoEnabled
+                    ? 'Account registration disabled in demo build'
+                    : 'Registration awaiting Supabase anon key'}
                 </h2>
                 <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                  Hosted Supabase authentication is not configured in this environment. Use the demo workspace without registration or request early access.
+                  {demoEnabled
+                    ? 'Hosted Supabase authentication is not configured in this environment. Use the demo workspace without registration or request early access.'
+                    : 'Demo mode is disabled on this server, and SUPABASE_ANON_KEY (or NEXT_PUBLIC_SUPABASE_ANON_KEY) has not been configured yet for browser registration.'}
                 </p>
                 <div className="flex flex-wrap gap-2.5 pt-2">
                   <Link className="btn btn-primary flex-1" href={SITE.app}>
-                    <span>Try demo workspace</span>
+                    <span>{demoEnabled ? 'Try demo workspace' : 'Enter with access token'}</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
-                  <Link className="btn btn-subtle" href={SITE.beta}>
-                    Early access
+                  <Link className="btn btn-subtle" href={SITE.login}>
+                    Sign in
                   </Link>
                 </div>
               </div>

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.core.redact import REDACTED, redact
+from app.core.redact import REDACTED, redact, scan_secrets
 
 
 def test_redacts_provider_keys() -> None:
@@ -24,3 +24,44 @@ def test_redacts_bearer_and_jwt() -> None:
 def test_leaves_ordinary_text_alone() -> None:
     text = "readiness 86/100, 2 high, 4 medium, 0 secrets"
     assert redact(text) == text
+
+
+def test_does_not_redact_type_annotations_or_env_lookups() -> None:
+    samples = [
+        "  me(token: string): Promise<SessionUser> {",
+        "password: Optional[str] = None",
+        "const password = process.env.PASSWORD",
+        "password = os.environ.get('PASSWORD')",
+        "token: str | None = None",
+        "password = STRIPE_TEST_SECRET_KEY",
+        "password = accountSettingsFallback.password",
+    ]
+    for text in samples:
+        assert redact(text) == text, text
+
+
+def test_redacts_quoted_assignment_secrets() -> None:
+    text = "API_KEY = 'sk-live-abc123456789012345'\npassword='correcthorsebatterystaple'"
+    cleaned = redact(text)
+    assert "sk-live-abc123456789012345" not in cleaned
+    assert "correcthorsebatterystaple" not in cleaned
+
+
+def test_redacts_quoted_configuration_keys_without_moving_source_lines() -> None:
+    value = "fixture-only" + "-42"
+    text = f'{{\n  "password": "{value}",\n  "enabled": true\n}}'
+    assert scan_secrets(text) == [(2, "assignment")]
+    cleaned = redact(text)
+    assert value not in cleaned
+    assert len(cleaned.splitlines()) == len(text.splitlines())
+    assert '"password": "[REDACTED]"' in cleaned
+
+
+def test_leaves_action_pin_but_redacts_hash_from_secret_assignment() -> None:
+    digest = "a1b2c3d4" * 5
+    filename = ".github/workflows/checks.yml"
+    text = f"  - uses: actions/checkout@{digest}\n  secret: '{digest}'\n"
+
+    assert scan_secrets(text, source_path=filename) == [(2, "assignment"), (2, "long_hex")]
+    assert redact(text, source_path=filename).count(digest) == 1
+    assert digest not in redact(text)

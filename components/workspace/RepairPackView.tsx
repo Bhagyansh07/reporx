@@ -3,12 +3,14 @@
 import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Code2,
   Download,
   FileCode2,
   PackageCheck,
   ShieldAlert,
   Wrench,
 } from 'lucide-react';
+import { api } from '../../lib/api';
 import type { ViewKey } from '../../lib/types';
 import { useWorkspace } from '../../lib/workspace';
 import { CodeViewer } from '../CodeViewer';
@@ -24,7 +26,7 @@ interface GeneratedPlan {
 }
 
 export function RepairPackView({ onNavigate }: { onNavigate: (view: ViewKey) => void }) {
-  const { findings, activeRun, guidedFix, loadFindings, busy } = useWorkspace();
+  const { token, findings, activeRun, guidedFix, loadFindings, openCodeFile, busy } = useWorkspace();
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [applyIsolated, setApplyIsolated] = useState(false);
@@ -53,15 +55,21 @@ export function RepairPackView({ onNavigate }: { onNavigate: (view: ViewKey) => 
     const out: GeneratedPlan[] = [];
     try {
       for (const f of selectedFindings) {
-        const res = await guidedFix(f.id, { apply: applyIsolated });
-        if (res) {
+        const [res, promptOut] = await Promise.all([
+          guidedFix(f.id, { apply: applyIsolated }),
+          token ? api.fixPrompt(token, f.id).catch(() => null) : Promise.resolve(null),
+        ]);
+        if (res || promptOut) {
           out.push({
             findingId: f.id,
             rule: f.rule,
             severity: f.severity,
             file: f.file,
             line: f.line,
-            plan: res,
+            plan: {
+              ...(res ?? {}),
+              ...(promptOut ? { prompt: promptOut.prompt, target_files: promptOut.target_files } : {}),
+            },
           });
         }
       }
@@ -270,9 +278,22 @@ export function RepairPackView({ onNavigate }: { onNavigate: (view: ViewKey) => 
                       </div>
 
                       {item.file && (
-                        <div className="font-mono text-[11px] text-[var(--text-muted)]">
-                          Target: {item.file}
-                          {item.line ? `:${item.line}` : ''}
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[var(--text-muted)]">
+                          <span>
+                            Target: {item.file}
+                            {item.line ? `:${item.line}` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              openCodeFile(item.file!, item.line ?? 1);
+                              onNavigate('code_explorer');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--border)] bg-[var(--surface-main)] px-2 py-0.5 text-[10.5px] text-[var(--accent-text)] hover:border-[var(--accent-border)]"
+                          >
+                            <Code2 className="h-3 w-3" />
+                            <span>Inspect line</span>
+                          </button>
                         </div>
                       )}
 

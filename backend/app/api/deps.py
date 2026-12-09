@@ -30,11 +30,10 @@ async def get_db() -> AsyncGenerator[AsyncSession | None, None]:
     settings = get_settings()
     factory = get_session_factory()
     if factory is None:
-        # Demo mode can run without DB; endpoints decide whether they can serve.
-        if settings.demo_mode:
-            yield None
-            return
-        raise ApiError("SERVICE_UNAVAILABLE", "Database is not configured.", 503)
+        # No DB configured. Endpoints that require persistence call _require_db().
+        # Auth may still verify tokens and return a clear 503 where DB is required.
+        yield None
+        return
 
     async with factory() as session:
         try:
@@ -188,12 +187,10 @@ async def get_current_principal(
 
 
 async def require_turnstile(request: Request) -> None:
-    """Enforce Turnstile on write endpoints when it is configured.
-
-    Demo mode with no secret is a labelled bypass; production with no secret
-    fails closed so a missing config cannot silently disable the bot check.
-    """
-
+    """Enforce Turnstile on write endpoints when configured or explicitly required."""
+    settings = get_settings()
+    if not settings.turnstile_secret and not settings.turnstile_required:
+        return
     token = request.headers.get("x-turnstile-token")
     result = await verify_turnstile(token, remote_ip=client_ip(request))
     if not result["passed"]:

@@ -2,7 +2,8 @@
 
 Rules:
 - JWT identifies the user (sub, email). Tenant/role come from memberships (D-025).
-- Demo mode must work with zero keys: accept locally signed demo tokens.
+- Demo mode may use locally signed demo tokens ONLY when DEMO_MODE is enabled.
+- Production (DEMO_MODE=false) must never accept demo tokens.
 - Never log tokens or secrets.
 """
 
@@ -16,12 +17,17 @@ import time
 from typing import Any
 from uuid import UUID
 
+import jwt
+from jwt import PyJWKClient
+
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
 
 DEMO_ISSUER = "reporx-demo"
 DEMO_AUDIENCE = "reporx"
 DEFAULT_DEMO_SECRET = "reporx-demo-secret-not-for-production"  # noqa: S105 - explicit demo-only fallback
+_SUPABASE_ALGS = ("HS256", "RS256", "ES256")
+_JWKS_CLIENTS: dict[str, PyJWKClient] = {}
 
 
 def _b64url_decode(data: str) -> bytes:
@@ -114,6 +120,78 @@ def _verify_hs256(token: str, *, secret: str) -> dict[str, Any]:
     return payload
 
 
+def _jwks_client(url: str) -> PyJWKClient:
+    client = _JWKS_CLIENTS.get(url)
+    if client is None:
+        client = PyJWKClient(url, cache_jwk_set=True, lifespan=300, timeout=5)
+        _JWKS_CLIENTS[url] = client
+    return client
+
+
+def _supabase_issuer(settings: Settings) -> str | None:
+    configured = getattr(settings, "supabase_jwt_issuer", None)
+    if configured:
+        return str(configured).rstrip("/")
+    if settings.supabase_url:
+        return settings.supabase_url.rstrip("/") + "/auth/v1"
+    return None
+
+
+def _supabase_audience(settings: Settings) -> str | list[str]:
+    configured = getattr(settings, "supabase_jwt_audience", None)
+    if configured:
+        values = [v.strip() for v in str(configured).split(",") if v.strip()]
+        if len(values) == 1:
+            return values[0]
+        if values:
+            return values
+    return "authenticated"
+
+
+def _verify_supabase_jwt(token: str, *, settings: Settings) -> dict[str, Any]:
+    issuer = _supabase_issuer(settings)
+    audience = _supabase_audience(settings)
+    options = {"require": ["sub", "exp"], "verify_aud": bool(audience)}
+
+    if settings.supabase_jwt_secret:
+        try:
+            return jwt.decode(
+                token,
+                settings.supabase_jwt_secret,
+                algorithms=["HS256"],
+                audience=audience,
+                issuer=issuer,
+                options=options,
+            )
+        except jwt.PyJWTError as exc:
+            raise ApiError("UNAUTHORIZED", "Invalid token.", 401) from exc
+
+    jwks_url = getattr(settings, "supabase_jwks_url", None)
+    if not jwks_url and settings.supabase_url:
+        jwks_url = settings.supabase_url.rstrip("/") + "/auth/v1/.well-known/jwks.json"
+    if jwks_url:
+        try:
+            signing_key = _jwks_client(str(jwks_url)).get_signing_key_from_jwt(token)
+            return jwt.decode(
+                token,
+                signing_key.key,
+                algorithms=list(_SUPABASE_ALGS),
+                audience=audience,
+                issuer=issuer,
+                options=options,
+            )
+        except ApiError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise ApiError("UNAUTHORIZED", "Invalid token.", 401) from exc
+
+    raise ApiError(
+        "SERVICE_UNAVAILABLE",
+        "Supabase JWT verification is not configured.",
+        503,
+    )
+
+
 def _validate_claims(payload: dict[str, Any], *, settings: Settings, demo: bool) -> dict[str, Any]:
     sub = payload.get("sub")
     email = payload.get("email")
@@ -124,6 +202,7 @@ def _validate_claims(payload: dict[str, Any], *, settings: Settings, demo: bool)
     except Exception as exc:  # noqa: BLE001
         raise ApiError("UNAUTHORIZED", "Token subject is invalid.", 401) from exc
     if not email or not isinstance(email, str):
+        # Supabase providers may omit top-level email in some custom flows; fail closed.
         raise ApiError("UNAUTHORIZED", "Token is missing email.", 401)
 
     now = int(time.time())
@@ -154,16 +233,20 @@ def _validate_claims(payload: dict[str, Any], *, settings: Settings, demo: bool)
         if aud not in (DEMO_AUDIENCE, None):
             raise ApiError("UNAUTHORIZED", "Invalid demo token audience.", 401)
     else:
-        # For Supabase tokens, validate issuer/audience when configured.
-        if settings.supabase_url:
-            expected_iss = settings.supabase_url.rstrip("/") + "/auth/v1"
+        issuer = _supabase_issuer(settings)
+        if issuer:
             iss = payload.get("iss")
-            if iss and iss != expected_iss:
+            if iss and str(iss).rstrip("/") != issuer:
                 raise ApiError("UNAUTHORIZED", "Invalid token issuer.", 401)
         aud = payload.get("aud")
-        if aud and aud not in ("authenticated", "anon", "service_role"):
-            # allow custom but don't hard-fail on unknown string; real supabase uses these.
-            pass
+        expected_aud = _supabase_audience(settings)
+        if aud is not None:
+            if isinstance(expected_aud, list):
+                ok = aud in expected_aud if isinstance(aud, str) else any(a in expected_aud for a in aud)
+            else:
+                ok = aud == expected_aud if isinstance(aud, str) else expected_aud in aud
+            if not ok and aud not in ("authenticated", "anon"):
+                raise ApiError("UNAUTHORIZED", "Invalid token audience.", 401)
 
     tenant_claim = payload.get("tenant_id")
     if tenant_claim is not None:
@@ -181,38 +264,32 @@ def verify_bearer_token(token: str, *, settings: Settings | None = None) -> dict
     """Verify a bearer token and return its claims.
 
     Accepts:
-    - Supabase HS256 JWTs when SUPABASE_JWT_SECRET is configured.
-    - Local demo HS256 JWTs when demo_mode is enabled (or secret missing in demo).
+    - Supabase JWTs (HS256 secret or JWKS/RS256/ES256) when Supabase is configured.
+    - Local demo HS256 JWTs ONLY when DEMO_MODE is enabled.
     """
     settings = settings or get_settings()
     if not token or not token.strip():
         raise ApiError("UNAUTHORIZED", "Missing bearer token.", 401)
     token = token.strip()
 
-    errors: list[str] = []
-
-    # 1) Supabase secret path
-    if settings.supabase_jwt_secret:
+    # 1) Supabase path (secret or JWKS). Never fall back to demo when DEMO_MODE is off.
+    supabase_configured = bool(
+        settings.supabase_jwt_secret
+        or getattr(settings, "supabase_jwks_url", None)
+        or settings.supabase_url
+    )
+    if supabase_configured:
         try:
-            payload = _verify_hs256(token, secret=settings.supabase_jwt_secret)
+            payload = _verify_supabase_jwt(token, settings=settings)
             return _validate_claims(payload, settings=settings, demo=False)
         except ApiError:
-            # fall through to demo path when demo mode is on
             if not settings.demo_mode:
                 raise
-            errors.append("supabase")
 
-    # 2) Demo path (zero-key)
-    if settings.demo_mode or not settings.supabase_jwt_secret:
-        try:
-            payload = _verify_hs256(token, secret=_demo_secret(settings))
-            payload["_demo"] = True
-            return _validate_claims(payload, settings=settings, demo=True)
-        except ApiError:
-            if not settings.supabase_jwt_secret:
-                raise
-            errors.append("demo")
+    # 2) Demo path (zero-key) — allowed only in explicit demo mode.
+    if settings.demo_mode:
+        payload = _verify_hs256(token, secret=_demo_secret(settings))
+        payload["_demo"] = True
+        return _validate_claims(payload, settings=settings, demo=True)
 
-    if settings.supabase_jwt_secret and not settings.demo_mode:
-        raise ApiError("UNAUTHORIZED", "Invalid token.", 401)
     raise ApiError("UNAUTHORIZED", "Invalid token.", 401)

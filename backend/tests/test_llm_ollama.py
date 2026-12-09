@@ -72,7 +72,7 @@ def ollama_server(monkeypatch):
 
 
 def test_ollama_completion_is_live_and_forwards_the_grounded_prompt(ollama_server):
-    prompt = "CTX-MARKER answer using auth.py:3 SECRET-QUESTION"
+    prompt = "CTX-MARKER\nanswer using auth.py:3 SECRET-QUESTION"
     result = asyncio.run(complete(None, tenant_id=None, prompt=prompt))
 
     assert result.provider == "ollama"
@@ -85,10 +85,18 @@ def test_ollama_completion_is_live_and_forwards_the_grounded_prompt(ollama_serve
 
     assert _OllamaHandler.prompts, "the adapter must call /api/generate"
     sent = _OllamaHandler.prompts[0]
-    assert sent["prompt"].startswith("CTX-MARKER")
+    assert sent["prompt"] == prompt
     assert sent["model"] == "test-model"
     assert sent["stream"] is False
     assert sent["options"]["temperature"] == 0.2
+
+
+def test_requested_provider_cannot_expand_configured_providers(ollama_server):
+    result = asyncio.run(complete(None, tenant_id=None, prompt="hello", provider_mode="cloud"))
+
+    assert result.provider == "template"
+    assert result.simulated is True
+    assert not _OllamaHandler.prompts
 
 
 def test_ollama_down_falls_back_to_the_honest_template(monkeypatch):

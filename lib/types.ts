@@ -170,13 +170,20 @@ export interface ImportFileResponse {
 
 export interface AIReviewResponse {
   answer: string;
+  import_id?: string | null;
+  provenance?: string | null;
   mode?: string;
   provider?: string;
   model?: string | null;
+  model_latency_ms?: number | null;
   simulated?: boolean;
   warning?: string | null;
   context_files?: string[];
   citations?: Array<{ file: string; line?: number; reason?: string }>;
+  retrieval?: {
+    bytes_scanned?: number;
+    chunks_scanned?: number;
+  };
   next_actions?: string[];
 }
 
@@ -289,6 +296,14 @@ export interface MetaConfig {
   };
   edge: Record<string, unknown>;
   storage: string;
+  scanners?: {
+    builtin_sast: boolean;
+    gitleaks: boolean;
+    semgrep: boolean;
+    trivy: boolean;
+    osv_scanner: boolean;
+    trivy_mode: string;
+  };
   llm: {
     mode: string;
     live: boolean;
@@ -632,6 +647,34 @@ export interface ImportRecord {
   taint_findings: number;
   status: string;
   created_at: string | null;
+}
+
+export interface ImportRef {
+  id: string;
+  kind: string;
+  source: string | null;
+  status: string;
+  file_count: number;
+  total_bytes: number;
+  created_at: string | null;
+}
+
+export interface ImportFileDiff {
+  path: string;
+  status: string;
+  base_size: number | null;
+  head_size: number | null;
+  base_sha256: string | null;
+  head_sha256: string | null;
+}
+
+export interface ImportDiff {
+  base: ImportRef;
+  head: ImportRef;
+  summary: Record<string, number>;
+  bytes_delta: number;
+  files: ImportFileDiff[];
+  truncated: boolean;
 }
 
 export interface AnalyzeSpec {

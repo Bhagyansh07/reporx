@@ -42,7 +42,12 @@ def parse_repo(url: str) -> tuple[str, str]:
         )
     owner = m.group(1)
     repo = m.group(2).removesuffix(".git")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", owner) or not re.fullmatch(r"[A-Za-z0-9_.-]+", repo):
+    if (
+        owner in {".", ".."}
+        or repo in {".", ".."}
+        or not re.fullmatch(r"[A-Za-z0-9_.-]+", owner)
+        or not re.fullmatch(r"[A-Za-z0-9_.-]+", repo)
+    ):
         raise ValueError("Invalid GitHub repository owner/name.")
     return owner, repo
 
@@ -50,16 +55,14 @@ def parse_repo(url: str) -> tuple[str, str]:
 async def get_json(client: httpx.AsyncClient, path: str) -> Any:
     r = await client.get(f"{API}{path}", headers=_headers(), timeout=30)
     if r.status_code >= 400:
-        detail = r.text[:300]
-        raise RuntimeError(f"GitHub API {r.status_code}: {detail}")
+        raise RuntimeError(f"GitHub API returned HTTP {r.status_code}")
     return r.json()
 
 
 async def post_json(client: httpx.AsyncClient, path: str, payload: dict[str, Any]) -> Any:
     r = await client.post(f"{API}{path}", headers=_headers(), json=payload, timeout=30)
     if r.status_code >= 400:
-        detail = r.text[:300]
-        raise RuntimeError(f"GitHub API {r.status_code}: {detail}")
+        raise RuntimeError(f"GitHub API returned HTTP {r.status_code}")
     return r.json()
 
 
@@ -73,9 +76,18 @@ async def fetch_pr(repo_url: str, pr_number: int) -> dict[str, Any]:
     owner, repo = parse_repo(repo_url)
     async with httpx.AsyncClient(follow_redirects=True) as client:
         pr = await get_json(client, f"/repos/{owner}/{repo}/pulls/{pr_number}")
-        files = await get_json(
-            client, f"/repos/{owner}/{repo}/pulls/{pr_number}/files?per_page=100"
-        )
+        if not isinstance(pr, dict):
+            raise RuntimeError("GitHub returned an invalid PR response")
+        files = []
+        for page in range(1, 6):
+            batch = await get_json(
+                client, f"/repos/{owner}/{repo}/pulls/{pr_number}/files?per_page=100&page={page}"
+            )
+            if not isinstance(batch, list):
+                raise RuntimeError("GitHub returned an invalid PR files response")
+            files.extend(batch)
+            if len(batch) < 100 or len(files) >= (pr.get("changed_files") or 501):
+                break
     changed = []
     for f in files if isinstance(files, list) else []:
         changed.append(
@@ -86,10 +98,11 @@ async def fetch_pr(repo_url: str, pr_number: int) -> dict[str, Any]:
                 "deletions": f.get("deletions"),
                 "changes": f.get("changes"),
                 "patch": (f.get("patch") or "")[:8000],
+                "patch_truncated": len(f.get("patch") or "") > 8000,
                 "sha": f.get("sha"),
             }
         )
-    return {
+    result = {
         "configured": True,
         "status": "fetched",
         "repo": f"{owner}/{repo}",
@@ -102,22 +115,44 @@ async def fetch_pr(repo_url: str, pr_number: int) -> dict[str, Any]:
         "user": ((pr.get("user") or {}).get("login")),
         "changed_files": changed,
         "changed_files_count": len(changed),
+        "reported_changed_files_count": pr.get("changed_files"),
         "additions": pr.get("additions"),
         "deletions": pr.get("deletions"),
         "html_url": pr.get("html_url"),
     }
+    result["analysis"] = analyze_pr_changes(result)
+    for file in changed:
+        file.pop("patch")
+    return result
 
 
 def analyze_pr_changes(pr: dict[str, Any]) -> dict[str, Any]:
     """Deterministic static analysis over PR patch text (real, but limited to diff)."""
+    if "analysis" in pr:
+        return pr["analysis"]
     findings = []
-    for f in pr.get("changed_files") or []:
+    changed = pr.get("changed_files") or []
+    reported_count = pr.get("reported_changed_files_count")
+    incomplete = isinstance(reported_count, int) and reported_count > len(changed)
+    for f in changed:
         patch = str(f.get("patch") or "")
+        incomplete |= bool(f.get("patch_truncated") or (not patch and f.get("changes")))
         filename = str(f.get("filename") or "")
+        source_line = None
+        added_count = 0
         for i, line in enumerate(patch.splitlines(), start=1):
-            if not line.startswith("+") or line.startswith("+++"):
+            hunk = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+            if hunk or line.startswith("@@"):
+                source_line = int(hunk[1]) if hunk else None
+                continue
+            if line.startswith(" "):
+                if source_line is not None:
+                    source_line += 1
+                continue
+            if not line.startswith("+") or (source_line is None and line.startswith("+++")):
                 continue
             added_line = line[1:]
+            added_count += 1
             checks = [
                 (
                     "critical",
@@ -146,14 +181,21 @@ def analyze_pr_changes(pr: dict[str, Any]) -> dict[str, Any]:
                             "rule": rule,
                             "file": filename,
                             "patch_line": i,
+                            "line": source_line,
                             "message": f"{rule} detected in added line",
-                            "evidence": redact(added_line)[:240],
+                            "evidence": "[REDACTED]"
+                            if rule == "secret"
+                            else redact(added_line)[:240],
                         }
                     )
+            if source_line is not None:
+                source_line += 1
+        reported_additions = f.get("additions")
+        incomplete |= isinstance(reported_additions, int) and added_count < reported_additions
     status = (
         "block"
         if any(x["severity"] in ("critical", "high") for x in findings)
-        else ("warn" if findings else "pass")
+        else ("warn" if findings or incomplete else "pass")
     )
     return {
         "status": status,
@@ -171,7 +213,11 @@ def analyze_pr_changes(pr: dict[str, Any]) -> dict[str, Any]:
             "reason": "High/critical findings detected in changed lines."
             if status == "block"
             else (
-                "Warnings detected; review recommended."
+                (
+                    "Some changed lines were unavailable; review recommended."
+                    if incomplete
+                    else "Warnings detected; review recommended."
+                )
                 if status == "warn"
                 else "No high-risk patterns detected in changed lines (limited to diff analysis)."
             ),
@@ -179,6 +225,7 @@ def analyze_pr_changes(pr: dict[str, Any]) -> dict[str, Any]:
             "scope": "pr_diff_only",
         },
         "findings": findings[:200],
+        "coverage": "partial" if incomplete else "available_diff",
         "limitations": [
             "Analysis is based on PR diff/patch text only (not full repo semantic context).",
             "No GitHub Check Run was posted unless check-run endpoint is configured and called.",
@@ -191,7 +238,7 @@ def verify_webhook_signature(body: bytes, signature_256: str | None) -> bool:
     secret = get_settings().github_webhook_secret
     if not secret:
         return False
-    if not signature_256 or not signature_256.startswith("sha256="):
+    if not signature_256 or not re.fullmatch(r"sha256=[0-9a-f]{64}", signature_256):
         return False
     expected = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature_256)

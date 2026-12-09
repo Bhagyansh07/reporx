@@ -244,10 +244,11 @@ async def complete(
     max_tokens: int | None = None,
     temperature: float = 0.2,
     run_id: UUID | None = None,
+    provider_mode: str = "auto",
 ) -> LlmResult:
-    """Call the first working provider, then fall back to the template."""
+    """Call an available configured provider, constrained by the request mode."""
     settings = get_settings()
-    clean = " ".join(prompt.split())[:MAX_PROMPT_CHARS]
+    clean = prompt.strip()[:MAX_PROMPT_CHARS]
     if not clean:
         raise ApiError("VALIDATION", "Prompt is required.", 422)
     limit = max(32, min(max_tokens or settings.llm_max_tokens, 8192))
@@ -266,6 +267,9 @@ async def complete(
         )
 
     order = _order(settings.llm_mode)
+    if provider_mode != "auto":
+        requested = _order(provider_mode)
+        order = tuple(provider for provider in order if provider in requested)
     attempted: list[str] = []
     for provider in order:
         if provider == TEMPLATE_PROVIDER:

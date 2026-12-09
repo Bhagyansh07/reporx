@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import io
 import json
+import re
 import zipfile
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -58,12 +59,18 @@ def _signing_material(manifest_bytes: bytes, chain_bytes: bytes) -> bytes:
     return manifest_bytes + b"\n" + chain_bytes
 
 
-def sign_bundle(manifest_bytes: bytes, chain_bytes: bytes) -> tuple[str, str]:
+def _bundle_key() -> tuple[bytes, str]:
     settings = get_settings()
     configured = (settings.bundle_signing_key or "").strip()
-    key = configured.encode() if configured else b"reporx-demo-signing-key-v1"
+    if configured:
+        return configured.encode(), "hmac-sha256"
+    return b"reporx-demo-signing-key-v1", "hmac-sha256-demo"
+
+
+def sign_bundle(manifest_bytes: bytes, chain_bytes: bytes) -> tuple[str, str]:
+    key, key_id = _bundle_key()
     digest = hmac.new(key, _signing_material(manifest_bytes, chain_bytes), hashlib.sha256)
-    return digest.hexdigest(), "hmac-sha256-demo" if not configured else "hmac-sha256"
+    return digest.hexdigest(), key_id
 
 
 def _finding_summary(findings: list[SecurityFinding]) -> dict[str, int]:
@@ -174,10 +181,22 @@ def compute_checks(
     # Security proof requires actual scan evidence, not just a passed node.
     gate = by_key.get("security_gate")
     gate_evidence = list(gate.evidence or []) if gate else []
-    has_scan_evidence = any(
-        item.get("source") == "scan"
-        and item.get("status") not in {"not_run", "missing", "unavailable"}
-        for item in gate_evidence
+    scan_evidence = next(
+        (item for item in reversed(gate_evidence) if item.get("source") == "scan"), {}
+    )
+    scanners = scan_evidence.get("scanners") or []
+    completed = {
+        item.get("name")
+        for item in scanners
+        if item.get("status") == "ran" and item.get("real") is True
+    }
+    has_scan_evidence = scan_evidence.get("status") in {"passed", "warn", "blocked"} and all(
+        completed & category
+        for category in (
+            {"semgrep", "builtin-sast"},
+            {"gitleaks", "gitleaks-import"},
+            {"osv-scanner", "trivy"},
+        )
     )
     security_ok = _node_passed(by_key, "security_gate") and has_scan_evidence and not blocking
     add(
@@ -190,6 +209,8 @@ def compute_checks(
             "findings": len(findings),
             "summary": _finding_summary(findings),
             "scan_evidence": has_scan_evidence,
+            "scan_id": scan_evidence.get("scan_id"),
+            "scanners": scanners,
         },
         status="fail" if blocking else ("fail" if not has_scan_evidence else None),
     )
@@ -390,7 +411,7 @@ async def build_bundle(
                 "file": finding.file,
                 "line": finding.line,
                 "snippet": redact(finding.snippet or ""),
-                "message": finding.message,
+                "message": redact(finding.message),
                 "status": finding.status,
             }
             for finding in findings
@@ -426,15 +447,13 @@ async def build_bundle(
         "created_at": _utcnow().isoformat(),
         "score": report.score,
         "signer": "reporx",
-        "key_id": report.key_id,
+        "key_id": _bundle_key()[1],
         "parent_run_id": str(run.parent_run_id) if run.parent_run_id else None,
         "node_count": len(nodes),
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
     }
     manifest_bytes = _canonical_bytes(manifest)
-    signature, key_id = sign_bundle(manifest_bytes, chain_bytes)
-    manifest["key_id"] = key_id
-    manifest_bytes = _canonical_bytes(manifest)
+    signature, _ = sign_bundle(manifest_bytes, chain_bytes)
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -451,6 +470,8 @@ def _safe_entries(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     infos = archive.infolist()
     if len(infos) > MAX_BUNDLE_ENTRIES:
         raise ValueError("bundle has too many files")
+    if len({info.filename for info in infos}) != len(infos):
+        raise ValueError("bundle has duplicate entries")
     total_size = sum(info.file_size for info in infos)
     if total_size > MAX_BUNDLE_BYTES:
         raise ValueError("bundle expands to more than 25MB")
@@ -480,9 +501,10 @@ def verify_bundle(data: bytes) -> dict[str, object]:
         return {"valid": False, "reason": "not a zip file"}
     try:
         with archive:
-            _safe_entries(archive)
+            entries = _safe_entries(archive)
             manifest_bytes = _read(archive, "manifest.json")
             chain_bytes = _read(archive, "chain.json")
+            chain = json.loads(chain_bytes)
             signature = _read(archive, "signature.txt").decode().strip()
             events_bytes = _read(archive, "events.ndjson")
             graph_bytes = _read(archive, "graph.json")
@@ -497,8 +519,12 @@ def verify_bundle(data: bytes) -> dict[str, object]:
             ]
             if not isinstance(manifest, dict):
                 return {"valid": False, "reason": "manifest is not an object"}
+            hashes = manifest.get("files")
+            payload_names = {info.filename for info in entries} - {"manifest.json", "signature.txt"}
+            if not isinstance(hashes, dict) or set(hashes) != payload_names:
+                return {"valid": False, "reason": "manifest does not cover all payload entries"}
             files_ok = True
-            for name, expected in (manifest.get("files") or {}).items():
+            for name, expected in hashes.items():
                 try:
                     actual = hashlib.sha256(archive.read(name)).hexdigest()
                 except KeyError:
@@ -507,8 +533,8 @@ def verify_bundle(data: bytes) -> dict[str, object]:
                 if actual != expected:
                     files_ok = False
                     break
-    except (ValueError, KeyError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-        return {"valid": False, "reason": str(exc)}
+    except (ValueError, KeyError, zipfile.BadZipFile, RuntimeError):
+        return {"valid": False, "reason": "invalid bundle content"}
 
     chain_ok = True
     previous = "0" * 64
@@ -527,17 +553,26 @@ def verify_bundle(data: bytes) -> dict[str, object]:
             )
         except (KeyError, ValueError, TypeError):
             chain_ok = False
-            broken_at = int(row.get("seq", 0)) if isinstance(row, dict) else 0
+            broken_at = row["seq"] if isinstance(row, dict) and type(row.get("seq")) is int else 0
             break
         if row.get("prev_hash") != previous or row.get("hash") != expected_hash:
             chain_ok = False
             broken_at = int(row.get("seq", 0))
             break
         previous = str(row["hash"])
+    chain_ok = (
+        chain_ok
+        and isinstance(chain, dict)
+        and chain.get("chain_ok") is True
+        and chain.get("head_hash") == previous
+    )
 
     expected_signature = sign_bundle(manifest_bytes, chain_bytes)[0]
-    signature_ok = hmac.compare_digest(signature, expected_signature)
-    node_count = len(graph.get("nodes", [])) if isinstance(graph, dict) else 0
+    signature_ok = bool(re.fullmatch(r"[0-9a-f]{64}", signature)) and hmac.compare_digest(
+        signature, expected_signature
+    )
+    nodes = graph.get("nodes") if isinstance(graph, dict) else None
+    node_count = len(nodes) if isinstance(nodes, list) else 0
     summary = _finding_summary_from_rows(findings)
 
     return {

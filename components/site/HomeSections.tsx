@@ -4,58 +4,152 @@ import Link from 'next/link';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
-  BookOpen,
-  Bot,
   Code2,
-  GitPullRequest,
+  FileText,
+  FolderTree,
+  GitFork,
   Layers,
-  ShieldCheck,
-  Wrench,
+  ShieldAlert,
+  Sparkles,
+  Waypoints,
 } from 'lucide-react';
 import { SITE } from '../../lib/site';
 import { HeroCanvas } from './HeroCanvas';
 import { ProductShowcase } from './ProductShowcase';
 
-const HOW_IT_WORKS_STEPS = [
-  ['01', 'Import codebase', 'Connect a public GitHub URL with optional ref or upload a project ZIP up to 25 MB.'],
-  ['02', 'Scan & index', 'Secrets are redacted and files are indexed for language, framework, and manifest metadata.'],
-  ['03', 'Build system map', 'AST and import resolution organize routes, models, services, and dependencies into a graph.'],
-  ['04', 'Inspect source', 'Click any node or edge to trace connections and read exact source lines in Code Explorer.'],
-  ['05', 'Review & repair', 'Run security checks, PR Merge Guard, grounded AI review, and isolated guided fix plans.'],
+const HOW_STEPS = [
+  {
+    num: '01',
+    title: 'Import your repository.',
+    body: 'Connect a public GitHub URL with optional branch ref, or upload a project ZIP archive directly into your workspace.',
+  },
+  {
+    num: '02',
+    title: 'Analyze the source code.',
+    body: 'RepoRx indexes files, detects languages and frameworks, parses Python AST and JS/TS imports, and runs safety checks.',
+  },
+  {
+    num: '03',
+    title: 'Generate the system map.',
+    body: 'Modules, API routes, services, data models, and external integrations are organized into an interactive layered graph.',
+  },
+  {
+    num: '04',
+    title: 'Explore every connection.',
+    body: 'Click nodes and edges to trace incoming callers, outgoing dependencies, and inspect exact source lines inline.',
+  },
+  {
+    num: '05',
+    title: 'Understand with AI.',
+    body: 'Ask architectural, security, or flow questions grounded in the actual indexed files and citations of your repository.',
+  },
+];
+
+const SECONDARY_FEATURES = [
+  {
+    icon: Layers,
+    title: 'Automatic Codebase Mapping',
+    body: 'Extracts directories, entrypoints, route handlers, ORM models, and symbols automatically without manual diagramming.',
+  },
+  {
+    icon: Waypoints,
+    title: 'Interactive Architecture Graph',
+    body: 'Pan, zoom, cluster by architectural tier, search nodes, and trace upstream or downstream impact on an infinite canvas.',
+  },
+  {
+    icon: GitFork,
+    title: 'Cross-Layer Dependency Discovery',
+    body: 'Resolves internal relative imports alongside external packages and clearly separates confirmed AST links from inferred hints.',
+  },
+  {
+    icon: Code2,
+    title: 'Source-Level Code Inspection',
+    body: 'Jump straight from any graph node into a syntax-highlighted code explorer with line numbers and symbol references.',
+  },
+  {
+    icon: Sparkles,
+    title: 'Contextual AI Explanations',
+    body: 'Structured intelligence answers tied to real indexed files, routes, and findings—never generic ungrounded chat.',
+  },
+  {
+    icon: ShieldAlert,
+    title: 'Security & Quality Insights',
+    body: 'Runs built-in secret, taint, and SAST rules with honest reporting for configured vs unconfigured external scanners.',
+  },
+  {
+    icon: FileText,
+    title: 'Exportable Architecture Reports',
+    body: 'Generate engineering-grade HTML, JSON, SARIF, SBOM, and signed proof bundle exports directly from real backend data.',
+  },
+  {
+    icon: FolderTree,
+    title: 'Frontend-to-Backend Relationship Mapping',
+    body: 'See how UI screens and client hooks connect to API routes, backend business logic, and database schemas in one view.',
+  },
 ];
 
 export function Hero() {
   return (
-    <section className="border-b border-[var(--border)] bg-[var(--bg-page)] pt-12 pb-16 sm:pt-16 sm:pb-24">
-      <div className="mx-auto max-w-[1260px] px-5 sm:px-8">
+    <section className="reporx-hero-glow relative overflow-hidden border-b border-[var(--border-subtle)] pt-12 pb-16 sm:pt-16 sm:pb-24">
+      <div className="mx-auto max-w-[1280px] px-5 sm:px-8">
         <div className="max-w-3xl">
-          <p className="font-mono text-[11.5px] font-medium tracking-[0.04em] text-[var(--text-secondary)]">
-            Codebase intelligence. Visual architecture. Evidence-grounded AI.
-          </p>
+          <motion.p
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35 }}
+            className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-glass)] px-3 py-1 font-mono text-[11px] font-medium text-[var(--accent-mint)]"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-mint)]" />
+            Code intelligence. Visual architecture. AI-powered understanding.
+          </motion.p>
 
-          <h1 className="mt-4 text-4xl font-semibold tracking-[-0.035em] text-[var(--text-primary)] sm:text-5xl lg:text-[54px] lg:leading-[1.06]">
-            Understand the system behind your code.
-          </h1>
+          <motion.h1
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, delay: 0.06 }}
+            className="mt-5 font-display text-4xl font-extrabold tracking-[-0.035em] text-[var(--text-primary)] sm:text-5xl lg:text-[58px] lg:leading-[1.06]"
+          >
+            See how your software actually works.
+          </motion.h1>
 
-          <p className="mt-4 max-w-2xl text-[16px] leading-[1.65] text-[var(--text-secondary)]">
-            Turn unfamiliar repositories into interactive software maps. Explore architecture, trace dependencies, uncover risks and understand how your application actually works.
-          </p>
+          <motion.p
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, delay: 0.12 }}
+            className="mt-4 font-display text-xl font-semibold tracking-[-0.02em] text-[var(--text-secondary)] sm:text-2xl"
+          >
+            Turn complex codebases into living visual maps.
+          </motion.p>
 
-          <div className="mt-7 flex flex-wrap items-center gap-3">
+          <motion.p
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, delay: 0.18 }}
+            className="mt-4 max-w-2xl text-[15.5px] leading-relaxed text-[var(--text-secondary)]"
+          >
+            Import any supported repository. Understand its architecture, discover hidden dependencies, trace how data moves, and explore your entire software system visually.
+          </motion.p>
+
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, delay: 0.24 }}
+            className="mt-7 flex flex-wrap items-center gap-3"
+          >
             <Link className="btn btn-primary" href={SITE.app}>
               <span>Explore your codebase</span>
               <ArrowRight className="h-4 w-4" strokeWidth={2} />
             </Link>
-            <Link className="btn btn-subtle" href={SITE.docs}>
-              Read documentation
-            </Link>
-          </div>
+            <a className="btn btn-subtle" href="#how-it-works">
+              See how it works
+            </a>
+          </motion.div>
         </div>
 
         <motion.div
-          initial={{ opacity: 0, y: 12 }}
+          initial={{ opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25 }}
+          transition={{ duration: 0.5, delay: 0.28 }}
           className="mt-12"
         >
           <HeroCanvas />
@@ -65,303 +159,76 @@ export function Hero() {
   );
 }
 
-export function ProblemAndSolutionSection() {
+export function ProblemSection() {
   return (
-    <section className="border-b border-[var(--border)] bg-[var(--bg-page)] py-20 sm:py-24">
-      <div className="mx-auto max-w-[1260px] px-5 sm:px-8">
-        {/* 3. Problem */}
-        <div className="grid grid-cols-1 gap-10 border-b border-[var(--border)] pb-16 lg:grid-cols-[0.95fr_1.05fr]">
-          <div>
-            <p className="font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--text-muted)]">
-              The Codebase Problem
-            </p>
-            <h2 className="mt-2.5 text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
-              Repositories show files. Engineering teams need system topology.
-            </h2>
-          </div>
-          <div className="space-y-4 text-[15px] leading-relaxed text-[var(--text-secondary)]">
-            <p>
-              When onboarding onto an inherited repository or reviewing high-risk pull requests, flat directory trees hide how HTTP endpoints, domain services, ORM models, and third-party APIs actually depend on one another.
-            </p>
-            <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
-              {[
-                ['Hidden request paths', 'Routes, middleware, and services live across separate folders.'],
-                ['Opaque blast radius', 'Changing a shared module without knowing its callers introduces regressions.'],
-                ['Unverified AI summaries', 'Generic chat tools guess without citing indexed files or line numbers.'],
-                ['Disconnected security logs', 'Findings sit in raw lists separated from the components they affect.'],
-              ].map(([t, d]) => (
-                <div key={t} className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-main)] p-3.5">
-                  <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">{t}</div>
-                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">{d}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* 4. How RepoRx Solves It */}
-        <div className="grid grid-cols-1 items-center gap-10 pt-16 lg:grid-cols-[1.05fr_0.95fr]">
-          <div>
-            <p className="font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--text-muted)]">
-              How RepoRx Solves It
-            </p>
-            <h2 className="mt-2.5 text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
-              Static extraction paired with an interactive node canvas.
-            </h2>
-            <p className="mt-3.5 text-[15px] leading-relaxed text-[var(--text-secondary)]">
-              RepoRx indexes your imported source deterministically—using Python AST parsing and JS/TS import heuristics—so every node, connection, and security finding traces back to an exact file path and confidence level.
-            </p>
-          </div>
-          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-5 font-mono text-xs">
-            <div className="flex items-center justify-between border-b border-[var(--border)] pb-3 text-[var(--text-muted)]">
-              <span>Extraction Output Contract</span>
-              <span>GET /api/projects/:id/intelligence</span>
-            </div>
-            <pre className="mt-3 overflow-x-auto text-[11.5px] leading-[1.65] text-[var(--text-primary)]">
-{`{
-  "languages": ["Python", "TypeScript"],
-  "frameworks": [{ "name": "fastapi", "confidence": "high" }],
-  "routes": 14,
-  "models": 7,
-  "graph": {
-    "nodes": 48,
-    "edges": 92,
-    "mode": "static-ast+heuristic"
-  }
-}`}
-            </pre>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-export function CapabilityShowcases() {
-  return (
-    <section className="border-b border-[var(--border)] bg-[var(--surface-main)] py-20 sm:py-24" id="capabilities">
-      <div className="mx-auto max-w-[1260px] space-y-20 px-5 sm:px-8">
-        {/* 5. System Map Showcase */}
-        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-2">
-          <div>
-            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-              <Layers className="h-3.5 w-3.5" />
-              <span>System Map</span>
-            </div>
-            <h2 className="mt-2.5 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)] sm:text-3xl">
-              Hierarchical architecture exploration without spaghetti graphs.
-            </h2>
-            <p className="mt-3 text-[14.5px] leading-relaxed text-[var(--text-secondary)]">
-              Nodes group naturally into Frontend, API, Backend Services, Data, and External layers. Collapse large layers, search modules, filter categories, and inspect incoming or outgoing edges in one drawer.
-            </p>
-          </div>
-          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-page)] p-5">
-            <div className="space-y-2.5 font-mono text-xs">
-              <div className="flex items-center justify-between rounded-[6px] border border-[var(--border)] bg-[var(--surface-main)] px-3 py-2">
-                <span className="text-[var(--text-primary)]">Frontend Group (collapsed)</span>
-                <span className="text-[var(--cat-frontend)]">12 modules</span>
-              </div>
-              <div className="flex items-center justify-between rounded-[6px] border border-[var(--border)] bg-[var(--surface-main)] px-3 py-2">
-                <span className="text-[var(--text-primary)]">POST /api/runs/:id/security/scan</span>
-                <span className="text-[var(--cat-api)]">route</span>
-              </div>
-              <div className="flex items-center justify-between rounded-[6px] border border-[var(--border)] bg-[var(--surface-main)] px-3 py-2">
-                <span className="text-[var(--text-primary)]">services/security.py · scan_run</span>
-                <span className="text-[var(--cat-backend)]">python-ast</span>
-              </div>
-              <div className="flex items-center justify-between rounded-[6px] border border-[var(--border)] bg-[var(--surface-main)] px-3 py-2">
-                <span className="text-[var(--text-primary)]">Finding (findings)</span>
-                <span className="text-[var(--cat-data)]">model</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 6 & 7. Code Explorer + AI Intelligence */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-page)] p-6">
-            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-              <Code2 className="h-3.5 w-3.5" />
-              <span>Code Explorer</span>
-            </div>
-            <h3 className="mt-2.5 text-xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-              Jump directly from any graph node to source lines.
-            </h3>
-            <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-              Browse the imported directory tree, inspect syntax-highlighted code with line numbers, and see every symbol, route, model, and incoming reference in the active file.
-            </p>
-            <div className="mt-5 rounded-[8px] border border-[var(--code-border)] bg-[var(--code-bg)] p-3.5 font-mono text-[11.5px] text-[var(--code-fg)]">
-              <div className="text-[#7B8374]">backend/app/api/routes/imports.py:128</div>
-              <div className="mt-1.5">@router.get(&quot;/imports/&#123;import_id&#125;/tree&quot;)</div>
-              <div>async def get_import_tree(import_id: UUID, ...):</div>
-            </div>
-          </div>
-
-          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-page)] p-6">
-            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-              <Bot className="h-3.5 w-3.5" />
-              <span>AI Insights</span>
-            </div>
-            <h3 className="mt-2.5 text-xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-              Structured engineering intelligence, not chat bubbles.
-            </h3>
-            <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-              Ask architectural or security questions grounded in indexed files. Outputs separate source-backed facts from suggestions and clearly disclose when a fallback model is active.
-            </p>
-            <div className="mt-5 space-y-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-main)] p-3.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-[var(--text-primary)]">Structured Sections</span>
-                <span className="font-mono text-[11px] text-[var(--text-muted)]">Summary · Evidence · Risks</span>
-              </div>
-              <div className="font-mono text-[11px] text-[var(--text-secondary)]">
-                Mode badge: live provider vs deterministic fallback
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 8 & 9. Security / Merge Guard + AI Repair Pack */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-page)] p-6">
-            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>Security &amp; Merge Guard</span>
-            </div>
-            <h3 className="mt-2.5 text-xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-              Real findings and PR diff risk analysis.
-            </h3>
-            <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-              Runs built-in secret, taint, and SAST rules with honest reporting for unconfigured external scanners. Merge Guard analyzes GitHub PR diffs for high-risk patterns and optional Check Runs.
-            </p>
-            <div className="mt-5 flex items-center gap-3 font-mono text-[11.5px]">
-              <span className="rounded-[5px] border border-[rgba(215,127,116,0.35)] bg-[var(--bad-soft)] px-2.5 py-1 text-[var(--bad)]">
-                BLOCK on Critical/High
-              </span>
-              <span className="rounded-[5px] border border-[var(--border)] bg-[var(--surface-main)] px-2.5 py-1 text-[var(--text-secondary)]">
-                SARIF · HTML · JSON
-              </span>
-            </div>
-          </div>
-
-          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-page)] p-6">
-            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-              <Wrench className="h-3.5 w-3.5" />
-              <span>AI Repair Pack</span>
-            </div>
-            <h3 className="mt-2.5 text-xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-              Reviewable guided fixes in isolated copies.
-            </h3>
-            <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-              Select findings to generate remediation prompts and diff plans. Applying a fix modifies only an isolated temporary copy—your original repository import is never mutated without review.
-            </p>
-            <div className="mt-5 flex items-center gap-3 font-mono text-[11.5px]">
-              <span className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--surface-main)] px-2.5 py-1 text-[var(--text-secondary)]">
-                <GitPullRequest className="h-3.5 w-3.5" />
-                Explicit Fix PR optional
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-export function HowItWorks() {
-  return (
-    <section className="border-b border-[var(--border)] bg-[var(--bg-page)] py-20 sm:py-24" id="how-it-works">
-      <div className="mx-auto max-w-[1260px] px-5 sm:px-8">
-        <div className="max-w-2xl">
-          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--text-muted)]">
-            How It Works
+    <section className="border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)]/45 py-20 sm:py-24">
+      <div className="mx-auto grid max-w-[1280px] grid-cols-1 items-center gap-12 px-5 sm:px-8 lg:grid-cols-[1.05fr_1fr]">
+        <div>
+          <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-blue)]">
+            Why RepoRx Exists
           </p>
-          <h2 className="mt-2.5 text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
-            From repository import to verified system understanding.
+          <h2 className="mt-3 font-display text-3xl font-bold tracking-[-0.03em] text-[var(--text-primary)] sm:text-4xl">
+            Your codebase shouldn&apos;t be a black box.
           </h2>
-        </div>
-
-        <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-5">
-          {HOW_IT_WORKS_STEPS.map(([num, title, desc]) => (
-            <div
-              key={num}
-              className="flex flex-col justify-between rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-5"
-            >
-              <div>
-                <span className="font-mono text-xs font-semibold text-[var(--text-muted)]">
-                  {num}
-                </span>
-                <h3 className="mt-2.5 text-[15px] font-semibold text-[var(--text-primary)]">
-                  {title}
-                </h3>
-                <p className="mt-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">
-                  {desc}
-                </p>
+          <p className="mt-4 text-[15.5px] leading-relaxed text-[var(--text-secondary)]">
+            Joining an unfamiliar project or auditing a fast-growing repository usually means opening dozens of tabs and guessing which controller hits which service or table.
+          </p>
+          <div className="mt-7 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {[
+              ['Large codebases', 'Hundreds of nested folders hide the real entrypoints.'],
+              ['Complex dependencies', 'Circular or implicit imports obscure refactoring risk.'],
+              ['Hidden API relationships', 'Route handlers and frontend callers drift out of sync.'],
+              ['Cross-file execution paths', 'Control flow spans handlers, services, models, and external SDKs.'],
+            ].map(([title, desc]) => (
+              <div
+                key={title}
+                className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-glass)] p-3.5"
+              >
+                <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">{title}</div>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">{desc}</p>
               </div>
-              <div className="mt-5 h-[2px] w-8 bg-[var(--accent)]" />
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-export function DocsAndCtaSection() {
-  return (
-    <section className="bg-[var(--surface-main)] py-20 sm:py-24">
-      <div className="mx-auto max-w-[1260px] space-y-16 px-5 sm:px-8">
-        {/* 11. Documentation & DX */}
-        <div className="grid grid-cols-1 items-center gap-10 rounded-[12px] border border-[var(--border)] bg-[var(--bg-page)] p-7 sm:p-10 lg:grid-cols-[1.1fr_0.9fr]">
-          <div>
-            <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-              <BookOpen className="h-3.5 w-3.5" />
-              <span>Documentation &amp; Developer Experience</span>
-            </div>
-            <h2 className="mt-2.5 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)] sm:text-3xl">
-              Built to inspect, self-host, and extend.
-            </h2>
-            <p className="mt-3 text-[14.5px] leading-relaxed text-[var(--text-secondary)]">
-              Read complete guides on AST indexing, relationship confidence, GitHub Merge Guard, local Ollama setup, and every FastAPI endpoint contract.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-2.5">
-              <Link className="btn btn-subtle btn-sm" href="/docs/quickstart/">
-                Quickstart
-              </Link>
-              <Link className="btn btn-subtle btn-sm" href="/docs/architecture-mapping/">
-                Architecture Mapping
-              </Link>
-              <Link className="btn btn-subtle btn-sm" href="/docs/api-overview/">
-                API Reference
-              </Link>
-            </div>
-          </div>
-
-          <div className="rounded-[8px] border border-[var(--code-border)] bg-[var(--code-bg)] p-4 font-mono text-xs text-[var(--code-fg)]">
-            <div className="text-[#7B8374]"># Run full stack locally</div>
-            <div className="mt-2">git clone https://github.com/Bhagyansh07/reporx</div>
-            <div>docker compose up --build</div>
-            <div className="mt-3 text-[#C6E96A]"># Open workspace → http://localhost:8000/app</div>
+            ))}
           </div>
         </div>
 
-        {/* 12. Final Call to Action */}
-        <div className="flex flex-col items-start justify-between gap-6 border-t border-[var(--border)] pt-14 lg:flex-row lg:items-center">
-          <div className="max-w-xl">
-            <h2 className="text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
-              Stop reading unfamiliar code blindly.
-            </h2>
-            <p className="mt-2.5 text-[15px] text-[var(--text-secondary)]">
-              Import a repository into RepoRx to map its components, inspect its routes, and review security evidence.
-            </p>
+        {/* Contrast Visual */}
+        <div className="rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-5 shadow-[var(--shadow-panel)]">
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+            <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+              From Folder Sprawl → Connected Topology
+            </span>
+            <span className="font-mono text-[11px] text-[var(--accent-mint)]">AST + Heuristics</span>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Link className="btn btn-primary" href={SITE.app}>
-              <span>Open workspace</span>
-              <ArrowRight className="h-4 w-4" strokeWidth={2} />
-            </Link>
-            <Link className="btn btn-subtle" href={SITE.docs}>
-              Read documentation
-            </Link>
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-glass)] p-3.5">
+              <div className="font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+                Raw File Tree
+              </div>
+              <pre className="mt-2.5 font-mono text-[11px] leading-[1.7] text-[var(--text-secondary)]">
+{`src/
+ ├─ api/routes/v1/
+ ├─ core/security.py
+ ├─ models/billing.py
+ ├─ services/sync.py
+ └─ workers/hooks.py`}
+              </pre>
+            </div>
+            <div className="rounded-[10px] border border-[var(--accent-mint)]/30 bg-[var(--accent-mint-soft)]/40 p-3.5">
+              <div className="font-mono text-[10.5px] uppercase tracking-wider text-[var(--accent-mint)]">
+                RepoRx System Map
+              </div>
+              <div className="mt-2.5 space-y-2 font-mono text-[11px] text-[var(--text-primary)]">
+                <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-2.5 py-1.5">
+                  POST /v1/sync → sync.py
+                </div>
+                <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-2.5 py-1.5">
+                  sync.py → BillingModel
+                </div>
+                <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-2.5 py-1.5">
+                  hooks.py ⋯ Stripe (inferred)
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -371,4 +238,194 @@ export function DocsAndCtaSection() {
 
 export function ProductExplorer() {
   return <ProductShowcase />;
+}
+
+export function HowItWorks() {
+  return (
+    <section
+      className="border-y border-[var(--border-subtle)] bg-[var(--bg-secondary)]/45 py-20 sm:py-24"
+      id="how-it-works"
+    >
+      <div className="mx-auto max-w-[1280px] px-5 sm:px-8">
+        <div className="max-w-2xl">
+          <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-mint)]">
+            Workflow
+          </p>
+          <h2 className="mt-3 font-display text-3xl font-bold tracking-[-0.03em] text-[var(--text-primary)] sm:text-4xl">
+            From repository import to living architecture in five clear stages.
+          </h2>
+        </div>
+
+        <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-5">
+          {HOW_STEPS.map((step, idx) => (
+            <motion.div
+              key={step.num}
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, margin: '-40px' }}
+              transition={{ duration: 0.32, delay: idx * 0.06 }}
+              className="relative flex flex-col justify-between rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-primary)]/90 p-5"
+            >
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-bold text-[var(--accent-mint)]">
+                    {step.num}
+                  </span>
+                  {idx < HOW_STEPS.length - 1 && (
+                    <ArrowRight className="hidden h-3.5 w-3.5 text-[var(--text-muted)] md:block" />
+                  )}
+                </div>
+                <h3 className="mt-3 font-display text-[16px] font-semibold text-[var(--text-primary)]">
+                  {step.title}
+                </h3>
+                <p className="mt-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                  {step.body}
+                </p>
+              </div>
+              <div className="mt-5 h-[2px] w-full rounded-full bg-[var(--surface-glass)]">
+                <div
+                  className="h-full rounded-full bg-[var(--accent-mint)]/70"
+                  style={{ width: `${(idx + 1) * 20}%` }}
+                />
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function FeatureGrid() {
+  return (
+    <section className="py-20 sm:py-24" id="features">
+      <div className="mx-auto max-w-[1280px] px-5 sm:px-8">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[0.9fr_1.3fr]">
+          <div>
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-blue)]">
+              Capabilities
+            </p>
+            <h2 className="mt-3 font-display text-3xl font-bold tracking-[-0.03em] text-[var(--text-primary)] sm:text-4xl">
+              Engineered for deep architectural clarity, not surface checklists.
+            </h2>
+            <p className="mt-4 text-[15px] leading-relaxed text-[var(--text-secondary)]">
+              Every capability inside RepoRx connects directly back to real source files, parsed symbols, route definitions, and verified evidence.
+            </p>
+
+            {/* Editorial Highlight Split Preview */}
+            <div className="mt-7 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-secondary)] p-5">
+              <div className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent-mint)]">
+                Honest Evidence Policy
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                External scanners (Semgrep, Gitleaks, Trivy, OSV) and OpenTelemetry runtime traces are clearly labeled when configured vs not run. Inferred edges are visually dashed and never disguised as confirmed AST links.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {SECONDARY_FEATURES.map((feat) => {
+              const Icon = feat.icon;
+              return (
+                <div
+                  key={feat.title}
+                  className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-secondary)]/75 p-5 transition hover:border-[var(--border-strong)]"
+                >
+                  <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-glass)] text-[var(--accent-mint)]">
+                    <Icon className="h-4 w-4" strokeWidth={1.75} />
+                  </div>
+                  <h3 className="mt-3.5 font-display text-[15.5px] font-semibold text-[var(--text-primary)]">
+                    {feat.title}
+                  </h3>
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                    {feat.body}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function TrustSection() {
+  return (
+    <section
+      className="border-t border-[var(--border-subtle)] bg-[var(--bg-secondary)]/45 py-20 sm:py-24"
+      id="architecture"
+    >
+      <div className="mx-auto max-w-[1280px] px-5 sm:px-8">
+        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-2">
+          <div>
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-mint)]">
+              Not Just Another Code Viewer
+            </p>
+            <h2 className="mt-3 font-display text-3xl font-bold tracking-[-0.03em] text-[var(--text-primary)] sm:text-4xl">
+              Understand how parts relate, not just where files sit.
+            </h2>
+            <p className="mt-4 text-[15px] leading-relaxed text-[var(--text-secondary)]">
+              Standard repository browsers show alphabetical folders. RepoRx builds a queryable relationship graph between pages, routes, services, data models, and external dependencies—then lets you inspect any source line in context.
+            </p>
+          </div>
+
+          <div className="rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-5 shadow-[var(--shadow-panel)]">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-glass)] p-4">
+                <span className="font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+                  Static Code Viewer
+                </span>
+                <ul className="mt-3 space-y-2 text-xs text-[var(--text-secondary)]">
+                  <li>• Flat directory browsing</li>
+                  <li>• Manual grep for callers</li>
+                  <li>• No route-to-model trace</li>
+                  <li>• Disconnected security logs</li>
+                </ul>
+              </div>
+              <div className="rounded-[10px] border border-[var(--accent-mint)]/35 bg-[var(--accent-mint-soft)]/35 p-4">
+                <span className="font-mono text-[10.5px] uppercase tracking-wider text-[var(--accent-mint)]">
+                  RepoRx Intelligence
+                </span>
+                <ul className="mt-3 space-y-2 text-xs text-[var(--text-primary)]">
+                  <li>• Layered node-based System Map</li>
+                  <li>• Instant incoming &amp; outgoing links</li>
+                  <li>• Inline AST code &amp; route drill-down</li>
+                  <li>• Findings mapped to source files</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function CtaSection() {
+  return (
+    <section className="py-20 sm:py-24">
+      <div className="mx-auto max-w-[1280px] px-5 sm:px-8">
+        <div className="reporx-hero-glow flex flex-col items-start justify-between gap-8 rounded-[18px] border border-[var(--border-strong)] bg-[var(--bg-secondary)] p-8 shadow-[var(--shadow-float)] sm:p-12 lg:flex-row lg:items-center">
+          <div className="max-w-xl">
+            <h2 className="font-display text-3xl font-bold tracking-[-0.03em] text-[var(--text-primary)] sm:text-4xl">
+              Stop guessing how your software works.
+            </h2>
+            <p className="mt-3 text-[15.5px] leading-relaxed text-[var(--text-secondary)]">
+              Bring your codebase into RepoRx and explore the system behind the code.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link className="btn btn-primary" href={SITE.app}>
+              <span>Start exploring</span>
+              <ArrowRight className="h-4 w-4" strokeWidth={2} />
+            </Link>
+            <Link className="btn btn-subtle" href={SITE.docs}>
+              Read docs
+            </Link>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
 }

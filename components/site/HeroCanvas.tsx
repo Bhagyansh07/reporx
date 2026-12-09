@@ -1,306 +1,331 @@
 'use client';
 
 import { useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Braces,
   Database,
-  FileCode2,
   Globe,
-  Search,
+  Layers,
   Server,
+  ShieldCheck,
+  Terminal,
   Webhook,
 } from 'lucide-react';
 
-interface PreviewNode {
+interface HeroNode {
   id: string;
   label: string;
   kind: string;
   layer: 'frontend' | 'api' | 'backend' | 'data' | 'external';
   file: string;
   line: number;
-  x: number;
-  y: number;
-  evidence: string;
-  inferred?: boolean;
+  x: number; // percentage
+  y: number; // percentage
+  confidence: string;
+  connections: string[];
   snippet: string[];
 }
 
-const PREVIEW_NODES: PreviewNode[] = [
+const NODES: HeroNode[] = [
   {
-    id: 'ui-import',
-    label: 'ImportDropzone.tsx',
-    kind: 'Frontend',
+    id: 'ui-checkout',
+    label: 'CheckoutFlow.tsx',
+    kind: 'UI Component',
     layer: 'frontend',
-    file: 'components/ProjectsView.tsx',
-    line: 84,
-    x: 12,
-    y: 28,
-    evidence: 'js-import',
-    snippet: [
-      'const res = await api.githubImport(token, projectId, url, ref);',
-      'await loadProjectIntelligenceBundle(token, projectId);',
-    ],
-  },
-  {
-    id: 'ui-map',
-    label: 'SystemMapCanvas.tsx',
-    kind: 'Frontend',
-    layer: 'frontend',
-    file: 'components/workspace/SystemMapView.tsx',
+    file: 'web/components/CheckoutFlow.tsx',
     line: 42,
-    x: 12,
-    y: 72,
-    evidence: 'js-import',
+    x: 11,
+    y: 26,
+    confidence: 'AST + Import',
+    connections: ['api-orders'],
     snippet: [
-      'const intel = await api.getProjectIntelligence(token, projectId);',
-      'return buildFlowElements({ intelligence: intel, direction: "LR" });',
+      'const submitOrder = async (cart: CartItem[]) => {',
+      '  const res = await api.post("/api/v1/orders", { items: cart });',
+      '  return res.checkoutSessionUrl;',
+      '};',
     ],
   },
   {
-    id: 'api-intel',
-    label: 'GET /projects/:id/intelligence',
-    kind: 'API Route',
+    id: 'ui-dashboard',
+    label: 'useOrdersQuery.ts',
+    kind: 'State Hook',
+    layer: 'frontend',
+    file: 'web/hooks/useOrdersQuery.ts',
+    line: 14,
+    x: 11,
+    y: 68,
+    confidence: 'Regex Hook',
+    connections: ['api-orders'],
+    snippet: [
+      'export function useOrdersQuery(tenantId: string) {',
+      '  return useQuery(["orders", tenantId], () => fetchOrders());',
+      '}',
+    ],
+  },
+  {
+    id: 'api-orders',
+    label: 'POST /api/v1/orders',
+    kind: 'Route Handler',
     layer: 'api',
-    file: 'backend/app/api/routes/projects.py',
-    line: 113,
-    x: 38,
-    y: 48,
-    evidence: 'fastapi-route',
+    file: 'backend/routes/orders.py',
+    line: 29,
+    x: 37,
+    y: 44,
+    confidence: 'FastAPI AST',
+    connections: ['svc-billing', 'db-orders'],
     snippet: [
-      '@router.get("/projects/{project_id}/intelligence")',
-      'async def project_intel(project_id: UUID, session: DbSession):',
-      '    return await project_intelligence(session, project_id=project_id)',
+      '@router.post("/api/v1/orders", status_code=201)',
+      'async def create_order(payload: OrderCreate, user=Depends(auth)):',
+      '    return await order_service.place_order(user.tenant_id, payload)',
     ],
   },
   {
-    id: 'svc-intel',
-    label: 'project_intelligence()',
+    id: 'svc-billing',
+    label: 'OrderService.place_order',
     kind: 'Backend Service',
     layer: 'backend',
-    file: 'backend/app/services/intelligence.py',
-    line: 685,
+    file: 'backend/services/order_service.py',
+    line: 64,
     x: 64,
-    y: 28,
-    evidence: 'python-ast',
+    y: 25,
+    confidence: 'Python AST',
+    connections: ['db-orders', 'ext-stripe'],
     snippet: [
-      'frameworks = _detect_frameworks(manifests, paths)',
-      'routes = _detect_routes(paths, root)',
-      'graph = _build_graph(paths, imports, routes, models, ...)',
+      'async def place_order(self, tenant_id: UUID, payload: OrderCreate):',
+      '    intent = await stripe_gateway.create_intent(payload.total_cents)',
+      '    return await self.repo.insert_order(tenant_id, intent.id)',
     ],
   },
   {
-    id: 'db-import',
-    label: 'ProjectImport',
+    id: 'db-orders',
+    label: 'OrderModel (PostgreSQL)',
     kind: 'Data Model',
     layer: 'data',
-    file: 'backend/app/models/work.py',
-    line: 44,
+    file: 'backend/models/order.py',
+    line: 18,
     x: 64,
     y: 72,
-    evidence: 'model-class',
+    confidence: 'SQLAlchemy',
+    connections: [],
     snippet: [
-      'class ProjectImport(Base):',
-      '    __tablename__ = "project_imports"',
-      '    languages: Mapped[list[str]]',
-      '    status: Mapped[str]',
+      'class Order(Base):',
+      '    __tablename__ = "orders"',
+      '    id: Mapped[UUID] = mapped_column(primary_key=True)',
+      '    tenant_id: Mapped[UUID] = mapped_column(index=True)',
     ],
   },
   {
-    id: 'ext-github',
-    label: 'GitHub REST API',
-    kind: 'External',
+    id: 'ext-stripe',
+    label: 'Stripe Checkout API',
+    kind: 'External Service',
     layer: 'external',
-    file: 'backend/app/services/github_integration.py',
-    line: 66,
-    x: 88,
-    y: 48,
-    evidence: 'outbound-http',
-    inferred: true,
+    file: 'backend/integrations/stripe.py',
+    line: 11,
+    x: 89,
+    y: 44,
+    confidence: 'Outbound SDK',
+    connections: [],
     snippet: [
-      'async def fetch_pr(repo_url: str, pr_number: int):',
-      '    pr = await get_json(client, f"/repos/{owner}/{repo}/pulls/{pr_number}")',
+      'async def create_intent(amount_cents: int) -> PaymentIntent:',
+      '    return await stripe.PaymentIntent.create_async(amount=amount_cents)',
     ],
   },
 ];
 
-const PREVIEW_EDGES = [
-  { id: 'e1', from: 'ui-import', to: 'api-intel', label: 'POST /imports', inferred: false },
-  { id: 'e2', from: 'ui-map', to: 'api-intel', label: 'GET /intelligence', inferred: false },
-  { id: 'e3', from: 'api-intel', to: 'svc-intel', label: 'calls', inferred: false },
-  { id: 'e4', from: 'svc-intel', to: 'db-import', label: 'reads', inferred: false },
-  { id: 'e5', from: 'svc-intel', to: 'ext-github', label: 'fetches repo', inferred: true },
+const EDGES = [
+  { id: 'e1', from: 'ui-checkout', to: 'api-orders', label: 'POST /orders' },
+  { id: 'e2', from: 'ui-dashboard', to: 'api-orders', label: 'GET /orders' },
+  { id: 'e3', from: 'api-orders', to: 'svc-billing', label: 'calls' },
+  { id: 'e4', from: 'api-orders', to: 'db-orders', label: 'reads' },
+  { id: 'e5', from: 'svc-billing', to: 'db-orders', label: 'writes' },
+  { id: 'e6', from: 'svc-billing', to: 'ext-stripe', label: 'webhook/SDK' },
 ];
 
-const CATEGORY_COLOR: Record<PreviewNode['layer'], { color: string; label: string; icon: typeof Globe }> = {
-  frontend: { color: '#8DB79A', label: 'Frontend', icon: Globe },
-  api: { color: '#D7A95F', label: 'API', icon: Server },
-  backend: { color: '#C98575', label: 'Backend', icon: Braces },
-  data: { color: '#A6A5BD', label: 'Data', icon: Database },
-  external: { color: '#78ABA7', label: 'External', icon: Webhook },
+const LAYER_STYLES: Record<
+  HeroNode['layer'],
+  { color: string; bg: string; border: string; icon: typeof Layers }
+> = {
+  frontend: {
+    color: 'var(--accent-mint)',
+    bg: 'rgba(117, 230, 193, 0.10)',
+    border: 'rgba(117, 230, 193, 0.28)',
+    icon: Globe,
+  },
+  api: {
+    color: 'var(--accent-blue)',
+    bg: 'rgba(124, 168, 255, 0.10)',
+    border: 'rgba(124, 168, 255, 0.28)',
+    icon: Server,
+  },
+  backend: {
+    color: 'var(--accent-violet)',
+    bg: 'rgba(182, 156, 255, 0.10)',
+    border: 'rgba(182, 156, 255, 0.28)',
+    icon: Braces,
+  },
+  data: {
+    color: '#F59E0B',
+    bg: 'rgba(245, 158, 11, 0.10)',
+    border: 'rgba(245, 158, 11, 0.28)',
+    icon: Database,
+  },
+  external: {
+    color: '#38BDF8',
+    bg: 'rgba(56, 189, 248, 0.10)',
+    border: 'rgba(56, 189, 248, 0.28)',
+    icon: Webhook,
+  },
 };
 
 export function HeroCanvas() {
-  const [selectedId, setSelectedId] = useState<string>('svc-intel');
-  const [layerFilter, setLayerFilter] = useState<PreviewNode['layer'] | 'all'>('all');
-  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState<string>('svc-billing');
+  const selected = NODES.find((n) => n.id === selectedId) ?? NODES[0];
 
-  const selected = PREVIEW_NODES.find((n) => n.id === selectedId) ?? PREVIEW_NODES[0];
-  const q = search.trim().toLowerCase();
+  const isHighlightedEdge = (from: string, to: string) =>
+    from === selected.id || to === selected.id;
 
   return (
-    <div
-      data-surface="workspace"
-      className="overflow-hidden rounded-[14px] border border-[#2A3226] bg-[#10130F] text-[#F1F2E9] shadow-[0_24px_60px_rgba(23,26,22,0.16)]"
-    >
-      {/* Top Workspace Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[rgba(230,237,218,0.10)] bg-[#171B15] px-4 py-2.5">
-        <div className="flex items-center gap-3">
+    <div className="relative overflow-hidden rounded-[16px] border border-[var(--border-strong)] bg-[var(--bg-secondary)] shadow-[var(--shadow-float)]">
+      {/* Top workspace chrome */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)]/75 px-4 py-2.5">
+        <div className="flex items-center gap-2.5">
           <div className="flex items-center gap-1.5" aria-hidden="true">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#2E362A]" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#2E362A]" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#2E362A]" />
+            <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
+            <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
+            <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
           </div>
-          <span className="h-3.5 w-[1px] bg-[rgba(230,237,218,0.12)]" />
-          <span className="font-mono text-[11.5px] text-[#A5AB9B]">
-            workspace / system-map
+          <span className="h-3.5 w-[1px] bg-[var(--border-subtle)]" />
+          <span className="font-mono text-[11px] font-medium text-[var(--text-secondary)]">
+            system-map / commerce-core
           </span>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative hidden sm:block">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[#7B8374]" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter preview nodes..."
-              aria-label="Filter preview nodes"
-              className="h-7 w-40 rounded-[6px] border border-[rgba(230,237,218,0.12)] bg-[#10130F] pl-7 pr-2 font-mono text-[11px] text-[#F1F2E9] placeholder:text-[#7B8374] focus:border-[#C6E96A] focus:outline-none"
-            />
-          </div>
-          <span className="rounded-[5px] border border-[rgba(230,237,218,0.12)] bg-[#1E241B] px-2 py-0.5 font-mono text-[10.5px] text-[#A5AB9B]">
-            Illustrative preview
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-glass)] px-2.5 py-0.5 font-mono text-[10.5px] text-[var(--accent-mint)]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-mint)]" />
+            6 nodes traced
+          </span>
+          <span className="hidden rounded-full border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-muted)] sm:inline-flex">
+            click any node
           </span>
         </div>
       </div>
 
-      {/* Category Filter Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(230,237,218,0.08)] bg-[#141812] px-4 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(['all', 'frontend', 'api', 'backend', 'data', 'external'] as const).map((cat) => {
-            const active = layerFilter === cat;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setLayerFilter(cat)}
-                className={`rounded-[5px] border px-2 py-0.5 font-mono text-[10.5px] capitalize transition ${
-                  active
-                    ? 'border-[rgba(198,233,106,0.4)] bg-[rgba(198,233,106,0.12)] text-[#C6E96A]'
-                    : 'border-transparent text-[#7B8374] hover:text-[#F1F2E9]'
-                }`}
-              >
-                {cat === 'all' ? 'All layers' : CATEGORY_COLOR[cat].label}
-              </button>
-            );
-          })}
-        </div>
-        <span className="hidden font-mono text-[10.5px] text-[#7B8374] md:inline">
-          Solid = static AST · Dashed = inferred
-        </span>
-      </div>
-
-      {/* Split: Interactive Map + Source Inspector */}
+      {/* Main split: Graph Canvas + Floating Inspector */}
       <div className="grid grid-cols-1 lg:grid-cols-[1.45fr_0.95fr]">
-        <div className="reporx-dot-grid relative min-h-[340px] overflow-hidden bg-[#10130F] p-4 sm:min-h-[380px]">
+        {/* Interactive Graph Canvas */}
+        <div className="reporx-bg-grid relative min-h-[340px] overflow-hidden bg-[var(--bg-primary)]/90 p-4 sm:min-h-[390px]">
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 45% 42%, rgba(117,230,193,0.07), transparent 55%)',
+            }}
+          />
+
+          {/* SVG Curved Edges */}
           <svg
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
             className="pointer-events-none absolute inset-0 h-full w-full"
             aria-hidden="true"
           >
-            {PREVIEW_EDGES.map((edge) => {
-              const src = PREVIEW_NODES.find((n) => n.id === edge.from);
-              const dst = PREVIEW_NODES.find((n) => n.id === edge.to);
+            {EDGES.map((edge) => {
+              const src = NODES.find((n) => n.id === edge.from);
+              const dst = NODES.find((n) => n.id === edge.to);
               if (!src || !dst) return null;
-              const isSelected = edge.from === selected.id || edge.to === selected.id;
-              const dx = (dst.x - src.x) * 0.5;
-              const d = `M ${src.x} ${src.y} C ${src.x + dx} ${src.y}, ${dst.x - dx} ${dst.y}, ${dst.x} ${dst.y}`;
+              const active = isHighlightedEdge(edge.from, edge.to);
+              const dx = (dst.x - src.x) * 0.55;
+              const path = `M ${src.x} ${src.y} C ${src.x + dx} ${src.y}, ${dst.x - dx} ${dst.y}, ${dst.x} ${dst.y}`;
+
               return (
-                <path
-                  key={edge.id}
-                  d={d}
-                  fill="none"
-                  stroke={isSelected ? '#C6E96A' : 'rgba(230, 237, 218, 0.22)'}
-                  strokeWidth={isSelected ? 0.52 : 0.32}
-                  strokeDasharray={edge.inferred ? '1.6 1.4' : undefined}
-                />
+                <g key={edge.id}>
+                  <path
+                    d={path}
+                    fill="none"
+                    stroke={active ? 'var(--accent-mint)' : 'rgba(163, 174, 192, 0.24)'}
+                    strokeWidth={active ? 0.55 : 0.34}
+                    strokeDasharray={active ? '1.8 1.2' : undefined}
+                  />
+                  {active && (
+                    <circle r="0.95" fill="var(--accent-mint)">
+                      <animateMotion dur="2.2s" repeatCount="indefinite" path={path} />
+                    </circle>
+                  )}
+                </g>
               );
             })}
           </svg>
 
-          {PREVIEW_NODES.map((node) => {
-            const cat = CATEGORY_COLOR[node.layer];
-            const Icon = cat.icon;
+          {/* Positioned Nodes */}
+          {NODES.map((node) => {
+            const style = LAYER_STYLES[node.layer];
+            const Icon = style.icon;
             const isSelected = node.id === selected.id;
-            const visibleByFilter = layerFilter === 'all' || layerFilter === node.layer;
-            const visibleBySearch =
-              !q ||
-              node.label.toLowerCase().includes(q) ||
-              node.file.toLowerCase().includes(q);
-            const dimmed = !visibleByFilter || !visibleBySearch;
+            const isConnected =
+              isSelected ||
+              EDGES.some(
+                (e) =>
+                  (e.from === selected.id && e.to === node.id) ||
+                  (e.to === selected.id && e.from === node.id),
+              );
 
             return (
-              <button
+              <motion.button
                 key={node.id}
                 type="button"
                 onClick={() => setSelectedId(node.id)}
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.98 }}
                 style={{
                   left: `${node.x}%`,
                   top: `${node.y}%`,
                   transform: 'translate(-50%, -50%)',
                 }}
-                className={`absolute z-10 w-[144px] sm:w-[162px] rounded-[8px] border p-2.5 text-left transition duration-150 ${
+                className={`absolute z-10 w-[142px] sm:w-[158px] -translate-x-1/2 -translate-y-1/2 rounded-[10px] border p-2.5 text-left transition-all ${
                   isSelected
-                    ? 'border-[#C6E96A] bg-[#1E241B] shadow-[0_0_0_1px_#C6E96A,0_10px_24px_rgba(0,0,0,0.45)]'
-                    : 'border-[rgba(230,237,218,0.14)] bg-[#171B15] hover:border-[rgba(230,237,218,0.28)]'
-                } ${dimmed ? 'opacity-25' : 'opacity-100'}`}
+                    ? 'border-[var(--accent-mint)] bg-[var(--surface-elevated)] shadow-[0_0_0_1px_var(--accent-mint),0_14px_30px_rgba(0,0,0,0.45)]'
+                    : isConnected
+                      ? 'border-[var(--border-strong)] bg-[var(--bg-secondary)]/95'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-secondary)]/70 opacity-75 hover:opacity-100'
+                }`}
               >
                 <div className="flex items-center justify-between gap-1.5">
-                  <span className="inline-flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-wider text-[#A5AB9B]">
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: cat.color }}
-                    />
-                    {cat.label}
+                  <span
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider"
+                    style={{ background: style.bg, color: style.color }}
+                  >
+                    <Icon className="h-2.5 w-2.5" strokeWidth={2} />
+                    {node.layer}
                   </span>
-                  <Icon className="h-3 w-3 text-[#7B8374]" strokeWidth={1.75} />
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: style.color }} />
                 </div>
-                <div className="mt-1.5 truncate font-mono text-[11px] font-medium text-[#F1F2E9]">
+                <div className="mt-1.5 truncate font-mono text-[11px] font-semibold text-[var(--text-primary)]">
                   {node.label}
                 </div>
-                <div className="mt-0.5 truncate font-mono text-[9.5px] text-[#7B8374]">
-                  {node.file}
+                <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
+                  {node.kind}
                 </div>
-              </button>
+              </motion.button>
             );
           })}
 
-          {/* Minimap */}
+          {/* Miniature Minimap in corner */}
           <div
-            className="pointer-events-none absolute bottom-3 right-3 hidden rounded-[6px] border border-[rgba(230,237,218,0.12)] bg-[#171B15]/90 p-2 sm:block"
+            className="pointer-events-none absolute bottom-3 right-3 hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary)]/90 p-2 backdrop-blur-md sm:block"
             aria-hidden="true"
           >
-            <div className="mb-1 flex items-center justify-between gap-4 font-mono text-[9px] text-[#7B8374]">
+            <div className="mb-1 flex items-center justify-between gap-3 font-mono text-[9px] text-[var(--text-muted)]">
               <span>MINIMAP</span>
-              <span>LR</span>
+              <span>100%</span>
             </div>
-            <div className="relative h-9 w-24 rounded-[4px] border border-[rgba(230,237,218,0.08)] bg-[#10130F]">
-              {PREVIEW_NODES.map((n) => (
+            <div className="relative h-10 w-24 rounded border border-[var(--border-subtle)] bg-[var(--bg-primary)]">
+              {NODES.map((n) => (
                 <span
                   key={n.id}
                   style={{ left: `${n.x}%`, top: `${n.y}%` }}
                   className={`absolute h-1.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-[2px] ${
-                    n.id === selected.id ? 'bg-[#C6E96A]' : 'bg-[#7B8374]/50'
+                    n.id === selected.id ? 'bg-[var(--accent-mint)]' : 'bg-white/25'
                   }`}
                 />
               ))}
@@ -308,33 +333,33 @@ export function HeroCanvas() {
           </div>
         </div>
 
-        {/* Source-level Inspection Drawer */}
-        <div className="flex flex-col justify-between border-t border-[rgba(230,237,218,0.10)] bg-[#171B15] p-4 lg:border-l lg:border-t-0">
+        {/* Floating Code & Metadata Inspector Panel */}
+        <div className="flex flex-col justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-secondary)] p-4 lg:border-l lg:border-t-0">
           <div>
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-[#C6E96A]">
-                <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-[var(--accent-mint)]">
+                <Terminal className="h-3.5 w-3.5" />
                 Node Inspector
               </span>
-              <span className="rounded-[5px] border border-[rgba(230,237,218,0.12)] bg-[#1E241B] px-2 py-0.5 font-mono text-[10px] text-[#A5AB9B]">
-                {selected.evidence}
+              <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-glass)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                {selected.confidence}
               </span>
             </div>
 
             <div className="mt-3">
-              <div className="font-mono text-sm font-semibold text-[#F1F2E9]">
+              <h3 className="font-mono text-sm font-semibold text-[var(--text-primary)]">
                 {selected.label}
-              </div>
-              <div className="mt-0.5 font-mono text-[11px] text-[#7B8374]">
+              </h3>
+              <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
                 {selected.file}:{selected.line}
-              </div>
+              </p>
             </div>
 
-            <div className="mt-3.5 rounded-[8px] border border-[rgba(230,237,218,0.10)] bg-[#0C0E0B] p-3">
-              <pre className="m-0 overflow-x-auto font-mono text-[11px] leading-[1.6] text-[#F1F2E9]">
+            <div className="mt-3.5 overflow-hidden rounded-[9px] border border-[var(--border-subtle)] bg-[#0b111d] p-3">
+              <pre className="m-0 overflow-x-auto font-mono text-[11px] leading-[1.6] text-slate-200">
                 {selected.snippet.map((line, i) => (
                   <div key={line} className="flex gap-3">
-                    <span className="select-none text-[#7B8374]">{selected.line + i}</span>
+                    <span className="select-none text-slate-500">{selected.line + i}</span>
                     <span>{line}</span>
                   </div>
                 ))}
@@ -342,27 +367,31 @@ export function HeroCanvas() {
             </div>
           </div>
 
-          <div className="mt-4 border-t border-[rgba(230,237,218,0.08)] pt-3">
-            <div className="mb-2 font-mono text-[10.5px] uppercase tracking-wider text-[#7B8374]">
-              Connected Nodes
+          <div className="mt-4 space-y-2 border-t border-[var(--border-subtle)] pt-3 text-[11.5px]">
+            <div className="flex items-center justify-between text-[var(--text-secondary)]">
+              <span className="flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-mint)]" />
+                Relationship trace
+              </span>
+              <span className="font-mono text-[var(--text-primary)]">
+                {EDGES.filter((e) => e.from === selected.id || e.to === selected.id).length} links
+              </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {PREVIEW_EDGES.filter((e) => e.from === selected.id || e.to === selected.id).map(
-                (edge) => {
-                  const peerId = edge.from === selected.id ? edge.to : edge.from;
-                  const peer = PREVIEW_NODES.find((n) => n.id === peerId);
-                  return (
-                    <button
-                      key={edge.id}
-                      type="button"
-                      onClick={() => peer && setSelectedId(peer.id)}
-                      className="rounded-[5px] border border-[rgba(230,237,218,0.12)] bg-[#1E241B] px-2 py-1 font-mono text-[10.5px] text-[#A5AB9B] transition hover:border-[#C6E96A] hover:text-[#F1F2E9]"
-                    >
-                      {edge.from === selected.id ? '→' : '←'} {peer?.label}
-                    </button>
-                  );
-                },
-              )}
+              {EDGES.filter((e) => e.from === selected.id || e.to === selected.id).map((edge) => {
+                const peerId = edge.from === selected.id ? edge.to : edge.from;
+                const peer = NODES.find((n) => n.id === peerId);
+                return (
+                  <button
+                    key={edge.id}
+                    type="button"
+                    onClick={() => peer && setSelectedId(peer.id)}
+                    className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-glass)] px-2 py-1 font-mono text-[10.5px] text-[var(--text-secondary)] transition hover:border-[var(--accent-mint)] hover:text-[var(--text-primary)]"
+                  >
+                    {edge.from === selected.id ? '→' : '←'} {peer?.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

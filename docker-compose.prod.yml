@@ -1,0 +1,53 @@
+﻿# Production VM compose (single host, no public DB/Redis/Ollama ports)
+# NOTE: run queue/jobs are currently in-process (not durable across restart) - see 40_DEPLOYMENT_STATUS.
+# Use with: docker compose -f docker-compose.prod.yml --env-file backend/.env.production.local up -d --build
+
+services:
+  app:
+    build:
+      context: .
+    env_file:
+      - backend/.env.production.local
+    environment:
+      APP_ENV: production
+      DEMO_MODE: "false"
+      WORKER_INLINE: "true"
+      OLLAMA_BASE_URL: http://ollama:11434
+      LLM_MODE: ${LLM_MODE:-auto}
+    depends_on:
+      ollama:
+        condition: service_started
+    restart: unless-stopped
+    expose:
+      - "8000"
+    volumes:
+      - reporx_imports:/tmp/reporx-imports
+      - reporx_exports:/tmp/reporx-exports
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      REPORX_DOMAIN: ${REPORX_DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  ollama:
+  reporx_imports:
+  reporx_exports:
+  caddy_data:
+  caddy_config:

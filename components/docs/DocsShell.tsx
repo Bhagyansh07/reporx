@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
+  ArrowRight,
   ArrowUpRight,
   ChevronDown,
   FileText,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ALL_DOCS, getDocsByCategory } from '../../lib/docs';
 import { SITE } from '../../lib/site';
+import { ThemeToggle } from '../../lib/theme';
 import { BrandMark } from '../BrandMark';
 
 export interface TocHeading {
@@ -74,7 +76,7 @@ export function DocsShell({
       className="min-h-screen flex flex-col bg-[var(--bg-page)] text-[var(--text-primary)]"
     >
       {/* Top Documentation Bar */}
-      <header className="sticky top-0 z-40 h-14 border-b border-[var(--border)] bg-[var(--surface-main)]">
+      <header className="atlas-glass sticky top-0 z-40 h-14 border-b border-[var(--border)]">
         <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <button
@@ -87,10 +89,10 @@ export function DocsShell({
             </button>
 
             <BrandMark size={24} tone="light" />
-            <span className="h-4 w-[1px] bg-[var(--border)]" />
+            <span className="h-4 w-[1px] bg-[var(--border)] max-[419px]:hidden" />
             <Link
               href="/docs/"
-              className="font-mono text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="font-mono text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] max-[419px]:hidden"
             >
               Documentation
             </Link>
@@ -135,8 +137,10 @@ export function DocsShell({
               <span>GitHub</span>
               <ArrowUpRight className="h-3 w-3" />
             </a>
-            <Link className="btn btn-primary btn-sm" href={SITE.app}>
-              Open workspace
+            <ThemeToggle />
+            <Link className="btn btn-primary btn-sm" href={SITE.app} aria-label="Open workspace">
+              <ArrowRight size={15} className="sm:hidden" aria-hidden="true" />
+              <span className="hidden sm:inline">Open workspace</span>
             </Link>
           </div>
         </div>

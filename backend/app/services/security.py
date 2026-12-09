@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
-import subprocess
 import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from difflib import unified_diff
 from pathlib import Path, PurePosixPath
 from uuid import UUID
 
@@ -30,6 +29,7 @@ from app.models.security import Scan, SecurityFinding, SecurityPolicy
 from app.models.work import ProjectImport
 from app.services.imports import import_dir
 from app.services.runs import append_event, get_run, list_nodes
+from app.services.scanners import ScannerOutcome
 from app.services.scanners import run_all as run_external_scanners
 
 MAX_SCAN_FINDINGS = 500
@@ -304,7 +304,8 @@ def _sast_drafts(tenant_id: UUID, record: ProjectImport) -> list[FindingDraft]:
         if not target.is_relative_to(root) or not target.is_file():
             continue
         try:
-            raw = target.read_bytes()[:MAX_SCAN_BYTES]
+            with target.open("rb") as handle:
+                raw = handle.read(MAX_SCAN_BYTES)
             content = raw.decode("utf-8")
         except (OSError, UnicodeDecodeError):
             continue
@@ -356,13 +357,12 @@ def _normalize_finding_path(path: str | None, root: Path | None) -> str | None:
             rp = Path(path)
             if rp.is_absolute():
                 raw = rp.resolve().relative_to(root.resolve()).as_posix()
-        except Exception:
-            raw = raw.replace(str(root.resolve()).replace("\\", "/") + "/", "")
-    raw = raw.lstrip("/")
-    # docker trivy mount path
-    if raw.startswith("work/"):
-        raw = raw[5:]
-    return raw or None
+        except (OSError, ValueError):
+            return None
+    relative = PurePosixPath(raw)
+    if relative.is_absolute() or ".." in relative.parts or ":" in raw:
+        return None
+    return relative.as_posix() if relative.parts else None
 
 
 def _drafts_from_scanner_outcomes(
@@ -415,7 +415,7 @@ def _dedupe_drafts(drafts: list[FindingDraft]) -> list[FindingDraft]:
 
 async def scan_run(
     session: AsyncSession, *, tenant_id: UUID, run_id: UUID, scope: str
-) -> tuple[Scan, list[SecurityFinding], bool]:
+) -> tuple[Scan, list[SecurityFinding], bool, list[dict]]:
     """Run the security gate over the project's latest import. Idempotent.
 
     Uses real scanner binaries when available (semgrep/gitleaks/trivy/osv-scanner)
@@ -436,22 +436,34 @@ async def scan_run(
 
     drafts: list[FindingDraft] = []
     scanner_outcomes = []
+    source_available = record is not None and import_dir(tenant_id, record.id).is_dir()
     if record is not None:
         # Local/import-metadata evidence (always available).
         drafts.extend(_secret_drafts(record))
-        drafts.extend(_sast_drafts(tenant_id, record))
+        if source_available:
+            drafts.extend(_sast_drafts(tenant_id, record))
         # Real external scanners when binaries are configured/installed.
         try:
             target = import_dir(tenant_id, record.id).resolve()
-            if target.exists():
+            if source_available:
                 scanner_outcomes = run_external_scanners(target)
                 drafts.extend(_drafts_from_scanner_outcomes(scanner_outcomes, root=target))
-        except Exception:
-            # Never fail the whole scan because an optional external scanner errored.
-            scanner_outcomes = []
+        except (OSError, RuntimeError):
+            scanner_outcomes = [
+                ScannerOutcome(name, "error", reason="scanner execution failed")
+                for name in ("semgrep", "trivy", "osv-scanner", "gitleaks")
+            ]
     max_findings = int(scan_policy.get("max_findings") or MAX_SCAN_FINDINGS)
     max_findings = max(1, min(max_findings, MAX_SCAN_FINDINGS))
-    drafts = _dedupe_drafts(drafts)[:max_findings]
+    drafts = _dedupe_drafts(drafts)
+    status = _scan_status(drafts, block_severities=block_severities)
+    if status != "blocked" and (
+        not source_available
+        or (not allow_unavailable and any(o.status == "error" for o in scanner_outcomes))
+    ):
+        status = "unavailable"
+    drafts.sort(key=lambda finding: SEVERITY_RANK.get(finding.severity, len(SEVERITY_RANK)))
+    drafts = drafts[:max_findings]
 
     # A rescan replaces the previous result for this run, so counts stay true.
     await session.execute(
@@ -484,11 +496,7 @@ async def scan_run(
     high = sum(1 for draft in drafts if draft.severity == "high")
     medium = sum(1 for draft in drafts if draft.severity == "medium")
     low = sum(1 for draft in drafts if draft.severity == "low")
-    status = _scan_status(drafts, block_severities=block_severities)
     blocked = status == "blocked"
-    if not allow_unavailable:
-        # no-op: unavailable scanners are reported but do not fail by themselves
-        pass
     duration_ms = max(1, int((time.perf_counter() - started) * 1000))
 
     snapshot = [
@@ -515,6 +523,7 @@ async def scan_run(
         duration_ms=duration_ms,
         meta={
             "snapshot": snapshot,
+            "import_id": str(record.id) if record is not None else None,
             "block_severities": sorted(block_severities),
             "max_findings": max_findings,
         },
@@ -534,8 +543,18 @@ async def scan_run(
         )
     )
     scanner_statuses = [
-        {"name": "builtin-sast", "status": "ran", "mode": "local-rules", "real": True},
-        {"name": "gitleaks-import", "status": "ran", "mode": "import-metadata", "real": True},
+        {
+            "name": "builtin-sast",
+            "status": "ran" if source_available else "not_run",
+            "mode": "local-rules",
+            "real": source_available,
+        },
+        {
+            "name": "gitleaks-import",
+            "status": "ran" if record is not None else "not_run",
+            "mode": "import-metadata",
+            "real": record is not None,
+        },
     ]
     for outcome in scanner_outcomes:
         scanner_statuses.append(
@@ -556,7 +575,9 @@ async def scan_run(
                 {
                     "name": name,
                     "status": "not_run",
-                    "reason": "binary not configured",
+                    "reason": "import source unavailable"
+                    if not source_available
+                    else "binary not configured",
                     "real": False,
                 }
             )
@@ -571,6 +592,7 @@ async def scan_run(
         s.get("status") == "ran" and s.get("name") in {"builtin-sast", "gitleaks-import"}
         for s in scanner_statuses
     )
+    scan.meta = {**scan.meta, "scanners": scanner_statuses}
     if gate is not None:
         gate.output = (
             f"{len(drafts)} findings: {critical} critical, {high} high, {medium} medium, {low} low."
@@ -580,6 +602,8 @@ async def scan_run(
             {
                 "source": "scan",
                 "scan_id": str(scan.id),
+                "import_id": str(record.id) if record is not None else None,
+                "status": status,
                 "scope": scope,
                 "findings": len(drafts),
                 "blocked": blocked,
@@ -589,7 +613,10 @@ async def scan_run(
                 "scanners": scanner_statuses,
             },
         ]
-        if not blocked:
+        if status == "unavailable":
+            gate.status = "queued"
+            gate.detail = "Required source or scanner evidence is unavailable."
+        elif not blocked:
             gate.status = "passed"
             gate.detail = (
                 "Security scan completed (external scanner evidence + local rules)."
@@ -691,32 +718,11 @@ def build_fix_prompt(finding: SecurityFinding) -> tuple[str, list[str]]:
     return prompt, files
 
 
-def _suggest_replacement(line: str, rule: str, message: str) -> str | None:
-    s = line
-    low = (rule + " " + message).lower()
-    if "eval(" in s:
-        return s.replace("eval(", "ast.literal_eval(")
-    if "exec(" in s:
-        return "# REMOVED_UNSAFE_EXEC: " + s.strip()
-    if "subprocess" in s and "shell=True" in s:
-        return s.replace("shell=True", "shell=False")
-    if "pickle.load" in s:
-        return (
-            "# UNSAFE_PICKLE_LOAD_REMOVED: use a safe format (json) instead\n"
-            + (" " * (len(s) - len(s.lstrip())))
-            + "raise ValueError('Unsafe pickle deserialization disabled; use JSON')"
-        )
-    if "yaml.load" in s and "safe_load" not in s:
-        return s.replace("yaml.load(", "yaml.safe_load(")
-    if "verify=false" in s.lower():
-        return s.replace("verify=False", "verify=True").replace("verify=false", "verify=true")
-    if "md5(" in s.lower() or "sha1(" in s.lower():
-        return s.replace("md5(", "sha256(").replace("sha1(", "sha256(")
-    if "secret" in low or "gitleaks" in low or "api_key" in low or "token" in low:
-        indent = s[: len(s) - len(s.lstrip())]
-        return (
-            indent + "# REDACTED_SECRET: move this value to an environment variable/secret manager"
-        )
+def _suggest_replacement(line: str, rule: str) -> str | None:
+    if rule == "python-yaml-load" and "yaml.load(" in line and "Loader" not in line:
+        return line.replace("yaml.load(", "yaml.safe_load(", 1)
+    if rule == "python-requests-no-verify":
+        return re.sub(r"\bverify\s*=\s*False\b", "verify=True", line, count=1)
     return None
 
 
@@ -766,186 +772,111 @@ def build_guided_fix_plan(*, finding: SecurityFinding, file_text: str | None) ->
         plan["simulated"] = True
         return plan
     before = lines[idx]
-    after = _suggest_replacement(before, finding.rule or "", finding.message or "")
-    if after is None:
-        indent = before[: len(before) - len(before.lstrip())]
-        after = (
-            indent
-            + f"# TODO: safely remediate {finding.rule or 'finding'} - {finding.message[:120]}"
+    after = _suggest_replacement(before, finding.rule or "")
+    if after is None or after == before:
+        plan["limitations"] = ["No deterministic rewrite is available for this finding."]
+        return plan
+    revised = list(lines)
+    revised[idx] = after
+    diff = (
+        "\n".join(
+            unified_diff(lines, revised, f"a/{finding.file}", f"b/{finding.file}", n=0, lineterm="")
         )
-        plan["simulated"] = True
-        plan["message"] += (
-            " Suggestion is generic because no safe deterministic rewrite rule matched."
-        )
-    diff = "\n".join(
-        [
-            f"--- a/{finding.file}",
-            f"+++ b/{finding.file}",
-            "@@",
-            f"-{before}",
-            f"+{after}",
-        ]
+        + "\n"
     )
-    plan["diff"] = diff
-    plan["suggested_patch"]["before"] = before
-    plan["suggested_patch"]["after"] = after
+    plan["diff"] = redact(diff)
+    plan["suggested_patch"]["before"] = redact(before)
+    plan["suggested_patch"]["after"] = redact(after)
     plan["suggested_patch"]["line"] = idx + 1
     return plan
-
-
-def _safe_test_command(cmd: str | None) -> list[str] | None:
-    if not cmd:
-        return None
-    allowed = {
-        "pytest -q": ["python", "-m", "pytest", "-q"],
-        "python -m pytest -q": ["python", "-m", "pytest", "-q"],
-        "npm test": ["npm", "test", "--", "--run"],
-        "npm run test": ["npm", "run", "test"],
-        "go test ./...": ["go", "test", "./..."],
-        "cargo test": ["cargo", "test"],
-    }
-    return allowed.get(cmd.strip())
 
 
 def apply_guided_fix_to_copy(
     *, source_dir: Path, finding: SecurityFinding, file_text: str, run_tests_cmd: str | None = None
 ) -> dict:
     plan = build_guided_fix_plan(finding=finding, file_text=file_text)
+    unavailable = {**plan, "status": "unavailable"}
     if not plan.get("diff") or not finding.file:
-        return {
-            **plan,
-            "status": "unavailable",
-            "applied": False,
-            "message": "No safe deterministic patch could be generated; nothing applied.",
-        }
-    before = (plan.get("suggested_patch") or {}).get("before")
-    after = (plan.get("suggested_patch") or {}).get("after")
-    line_no = (plan.get("suggested_patch") or {}).get("line")
-    if before is None or after is None or not isinstance(line_no, int):
-        return {
-            **plan,
-            "status": "unavailable",
-            "applied": False,
-            "message": "Patch plan incomplete; nothing applied.",
-        }
-
-    tmp_root = Path(tempfile.mkdtemp(prefix="reporx-fix-"))
-    work = tmp_root / "work"
-    shutil.copytree(source_dir, work, dirs_exist_ok=True)
-    target = work / Path(finding.file)
-    if not target.exists():
-        shutil.rmtree(tmp_root, ignore_errors=True)
-        return {
-            **plan,
-            "status": "unavailable",
-            "applied": False,
-            "message": "Target file not found in isolated copy; nothing applied.",
-        }
-
-    original = target.read_text(encoding="utf-8", errors="replace").splitlines()
-    idx = line_no - 1
-    if idx < 0 or idx >= len(original) or original[idx] != before:
-        # try to locate exact before line
-        matches = [i for i, line in enumerate(original) if line == before]
-        if len(matches) == 1:
-            idx = matches[0]
-        else:
-            shutil.rmtree(tmp_root, ignore_errors=True)
-            return {
-                **plan,
-                "status": "unavailable",
-                "applied": False,
-                "message": "Target line changed/unmatched in isolated copy; nothing applied.",
-            }
-    original[idx] = after
-    target.write_text(
-        "\n".join(original) + ("\n" if file_text.endswith("\n") else ""), encoding="utf-8"
-    )
-
+        return unavailable
+    root = source_dir.resolve()
+    source = (root / finding.file).resolve()
+    if not source.is_relative_to(root) or not source.is_file():
+        return {**unavailable, "message": "Source file is unavailable within the import."}
+    relative = source.relative_to(root)
+    try:
+        original = source.read_bytes().decode("utf-8")
+    except (OSError, UnicodeError):
+        return {**unavailable, "message": "Source file could not be read."}
+    if original.replace("\r\n", "\n") != file_text.replace("\r\n", "\n"):
+        return {**unavailable, "message": "Source changed since the patch was planned."}
+    patch = plan["suggested_patch"]
+    index = patch["line"] - 1
+    lines = original.splitlines(keepends=True)
+    ending = lines[index][len(lines[index].rstrip("\r\n")) :]
+    replacement = _suggest_replacement(lines[index].rstrip("\r\n"), finding.rule or "")
+    if replacement is None:
+        return {**unavailable, "message": "Source does not match the patch rule."}
+    lines[index] = replacement + ending
+    patched_content = "".join(lines)
     test_result = {
         "ran": False,
         "command": run_tests_cmd,
         "passed": None,
         "output": None,
-        "note": "Tests not requested.",
+        "note": "Sandboxed test execution is unavailable."
+        if run_tests_cmd
+        else "Tests not requested.",
     }
-    cmd = _safe_test_command(run_tests_cmd)
-    if run_tests_cmd and not cmd:
-        test_result = {
-            "ran": False,
-            "command": run_tests_cmd,
-            "passed": None,
-            "output": None,
-            "note": "Test command not in allowlist; not executed.",
-        }
-    elif cmd:
-        try:
-            proc = subprocess.run(  # noqa: S603
-                cmd, cwd=str(work), capture_output=True, text=True, timeout=120, shell=False
-            )
-            out = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-4000:]
-            test_result = {
-                "ran": True,
-                "command": run_tests_cmd,
-                "passed": proc.returncode == 0,
-                "exit_code": proc.returncode,
-                "output": out,
-            }
-        except Exception as e:
-            test_result = {
-                "ran": False,
-                "command": run_tests_cmd,
-                "passed": None,
-                "output": str(e)[:1000],
-                "note": "Test execution failed to start/complete.",
-            }
 
-    # rescan isolated copy using real scanner adapters
-    scan_outcomes = []
-    rescan_error = None
     try:
-        scan_outcomes = run_external_scanners(work)
-    except Exception as e:
-        rescan_error = str(e)[:200]
-    drafts = _dedupe_drafts(_drafts_from_scanner_outcomes(scan_outcomes, root=work))
-    # also quick local check for the same rule on same file/line
-    same_rule_remaining = [d for d in drafts if d.file == finding.file and d.rule == finding.rule]
+        with tempfile.TemporaryDirectory(prefix="reporx-fix-") as directory:
+            work = Path(directory)
+            target = work / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(patched_content.encode("utf-8"))
+            try:
+                outcomes = run_external_scanners(work)
+            except (OSError, RuntimeError):
+                outcomes = []
+            drafts = _dedupe_drafts(_drafts_from_scanner_outcomes(outcomes, root=work))
+    except OSError:
+        return {**unavailable, "message": "The isolated copy could not be written."}
+
+    rule_patterns = [
+        pattern
+        for _, _, rule, extensions, pattern, _ in SAST_RULES
+        if rule == finding.rule and relative.suffix.lower() in extensions
+    ]
+    remaining = sum(len(list(pattern.finditer(patched_content))) for pattern in rule_patterns)
+    before_count = sum(len(list(pattern.finditer(original))) for pattern in rule_patterns)
+    scanner_ran = any(o.real and o.status == "ran" for o in outcomes)
+    rescan_ran = scanner_ran or bool(rule_patterns)
     rescan = {
-        "ran": True,
+        "ran": rescan_ran,
         "simulated": False,
         "target": "isolated_copy",
+        "scope": "patched_file",
         "findings_total": len(drafts),
-        "same_rule_remaining": len(same_rule_remaining),
-        "scanners": [
-            {
-                "name": o.name,
-                "status": o.status,
-                "real": o.real,
-                "reason": o.reason,
-                "findings": len(o.findings or []),
-            }
-            for o in scan_outcomes
-        ],
-        "error": rescan_error,
-        "note": "Rescan ran on an isolated temp copy (not the original import). External scanners depend on installed binaries/config.",
+        "same_rule_before": before_count if rule_patterns else None,
+        "same_rule_remaining": remaining if rule_patterns else None,
+        "scanners": [o.to_dict() for o in outcomes],
+        "verification_status": "rule_rechecked" if rule_patterns else "unverified",
+        "note": "Static checks covered the patched file.",
     }
-
-    patched_content = "\n".join(original) + ("\n" if file_text.endswith("\n") else "")
-    shutil.rmtree(tmp_root, ignore_errors=True)
     return {
         **plan,
         "status": "applied_to_isolated_copy",
         "applied": True,
         "applied_to": "isolated_temp_copy",
         "original_import_mutated": False,
-        "tests_ran": bool(test_result.get("ran")),
+        "tests_ran": False,
         "test_result": test_result,
-        "rescan_ran": True,
+        "rescan_ran": rescan_ran,
         "rescan": rescan,
         "patched_file": finding.file,
-        "patched_content": patched_content[:200000],
+        "patched_content": redact(patched_content)[:200000],
         "patched_content_truncated": len(patched_content) > 200000,
-        "message": "Patch applied to an isolated temp copy only. Original import was not modified. Review test/rescan evidence below.",
+        "message": "Patch applied to an isolated copy. The imported source is unchanged.",
     }
 
 
