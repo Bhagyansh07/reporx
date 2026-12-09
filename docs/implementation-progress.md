@@ -48,3 +48,11 @@ px tsc --noEmit PASS.
 - CI for commit 5e3e20d: GitHub Actions run 48122429698 success (frontend/backend/secret scan).
 
 - Surfaced import quarantine/safety findings in Projects view (quarantined status, secret findings redacted count, taint finding count; no secret values shown). Verified by Playwright: RepoRx import shows quarantine badge/details and System Map still renders 295 nodes (rtifacts/jecrc-major-project-report/quarantine-01-map-after-import.png, quarantine-02-imports-list.png).
+
+### Follow-up: reload auth fix, quarantine UX, state tests
+- Fixed a reload-path auth bug: `/api/auth/me` bootstrap ran the profile/membership lookup before the per-request RLS context was set, so a saved token returned 500 once the API ran as the non-bypass database role. The principal dependency now sets `app.user_id`/`app.tenant_id` before `resolve_membership` (backend/app/api/deps.py). Regression test: `test_first_request_with_persisted_token_bootstraps_under_rls` (fails without the fix, passes with it).
+- Analysis view now carries an explicit `quarantined` flag: badge shows "quarantined", and a banner explains that files were redacted before indexing and that map/scans/AI output are advisory until findings are reviewed (components/workspace/AnalysisProgressView.tsx, lib/workspace.tsx). The completion toast keeps the same warning after the map auto-opens.
+- Added DB-backed API state tests: a project with no import returns `status="no_import"` with an empty, non-simulated graph and a clear limitation; a quarantined import still indexes (graph nodes present), reports `status="quarantined"` plus the quarantine limitation, and never echoes the raw secret in the intelligence payload (backend/tests/test_intelligence_api.py).
+- Verified with local Playwright/Chromium: ZIP with a fake secret + prompt injection is quarantined; banner and advisory text render; toast persists on the System Map; 3 nodes render from the quarantined tree; the secret value never appears in the DOM. Screenshots: artifacts/jecrc-major-project-report/quarantine-banner.png, quarantine-map.png.
+- Full local smoke still passes after the change: NODES=295, EDGES=382, Code Explorer ok, honest AI fallback, project persisted after reload.
+- CI for 9489672: GitHub Actions run 48221572045 success (backend, frontend, secret scan, backend image scan).

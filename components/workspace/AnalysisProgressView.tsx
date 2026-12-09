@@ -9,6 +9,7 @@ import {
   Loader2,
   Network,
   RotateCcw,
+  ShieldAlert,
   UploadCloud,
 } from 'lucide-react';
 import type { AnalysisWorkflowState } from '../../lib/workspace';
@@ -50,8 +51,28 @@ export function AnalysisProgressView({
                         : 'Import indexed (no graph nodes)'
                       : 'Analyzing repository...'}
                 </h2>
-                <Badge tone={state.error ? 'bad' : state.completed ? (hasGraph ? 'good' : 'warn') : 'warn'}>
-                  {state.error ? 'failed' : state.completed ? (hasGraph ? 'indexed' : 'no-graph') : 'running'}
+                <Badge
+                  tone={
+                    state.error
+                      ? 'bad'
+                      : state.quarantined
+                        ? 'warn'
+                        : state.completed
+                          ? hasGraph
+                            ? 'good'
+                            : 'warn'
+                          : 'warn'
+                  }
+                >
+                  {state.error
+                    ? 'failed'
+                    : state.quarantined
+                      ? 'quarantined'
+                      : state.completed
+                        ? hasGraph
+                          ? 'indexed'
+                          : 'no-graph'
+                        : 'running'}
                 </Badge>
               </div>
               <p className="mt-0.5 font-mono text-xs text-[var(--text-muted)]">
@@ -180,6 +201,20 @@ export function AnalysisProgressView({
                 </div>
               </dl>
             </div>
+
+            {state.quarantined && (
+              <div className="rounded-[10px] border border-[rgba(215,169,95,0.3)] bg-[var(--warn-soft)] p-4">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--warn)]">
+                  <ShieldAlert className="h-4 w-4" />
+                  <span>Quarantined import</span>
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-primary)]">
+                  Safety checks quarantined this import. Files were redacted before indexing, so
+                  the map, scans, and AI answers are advisory until the findings are reviewed in
+                  Projects.
+                </p>
+              </div>
+            )}
 
             {state.warnings.length > 0 && (
               <div className="rounded-[10px] border border-[rgba(215,169,95,0.3)] bg-[var(--warn-soft)] p-4">

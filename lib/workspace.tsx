@@ -80,6 +80,7 @@ export interface AnalysisWorkflowState {
   sourceLabel: string;
   kind: 'github' | 'zip';
   completed: boolean;
+  quarantined: boolean;
   error: string | null;
   warnings: string[];
   stages: AnalysisStageState[];
@@ -803,6 +804,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             kind,
             sourceLabel,
             completed: false,
+            quarantined: false,
             error: null,
             warnings: [],
             languages: [],
@@ -870,6 +872,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             kind,
             sourceLabel,
             completed: true,
+            quarantined: imported.status === 'quarantined',
             error: null,
             warnings: [...warnings, ...(intel?.limitations?.slice(0, 2) ?? [])],
             languages: intel?.languages ?? imported.languages,
@@ -892,6 +895,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             kind,
             sourceLabel,
             completed: false,
+            quarantined: false,
             error: msg,
             warnings: [],
             languages: [],
