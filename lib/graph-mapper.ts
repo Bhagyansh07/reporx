@@ -65,7 +65,7 @@ export function classifyNodeLayer(node: IntelligenceGraphNode): NodeLayerCategor
   const kind = (node.kind || '').toLowerCase();
   const path = (node.file || node.path || '').toLowerCase();
   // The index's app/ heuristic also matches Python server modules.
-  if (node.layer === 'frontend' && path.endsWith('.py')) {
+  if ((!node.layer || node.layer === 'frontend') && path.endsWith('.py')) {
     if (path.includes('/migrations/') || path.includes('/models/')) return 'data';
     if (path.includes('/api/') || path.includes('/routes/')) return 'api';
     if (path.includes('/db/') || path.includes('/services/')) return 'backend';
@@ -103,7 +103,7 @@ export function classifyNodeLayer(node: IntelligenceGraphNode): NodeLayerCategor
     path.endsWith('.tsx') ||
     path.endsWith('.jsx') ||
     path.startsWith('web/') ||
-    path.startsWith('app/') ||
+    (path.startsWith('app/') && !path.endsWith('.py')) ||
     path.startsWith('components/') ||
     path.includes('/frontend/')
   ) {

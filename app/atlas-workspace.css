@@ -93,7 +93,10 @@
   .atlas-map-toolbar button, .atlas-map-toolbar input { min-height: 34px; }
   .atlas-map .react-flow__minimap { display: none; }
   .atlas-map .react-flow__controls-button { min-width: 36px; min-height: 36px; }
-  .atlas-map-inspector { inset: auto 0 0; width: 100%; max-width: none; max-height: 68%; }
+  .atlas-map { flex-direction: column; }
+  .atlas-map > .reporx-flow { min-height: 0; }
+  .atlas-map-inspector { position: relative; inset: auto; flex: 0 1 60%; width: 100%; max-width: none; min-height: 0; max-height: 60%; }
+  .atlas-map-inspector header > button { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
   .atlas-map-inspector header { flex: none; }
 }
 @media (max-width: 520px) {

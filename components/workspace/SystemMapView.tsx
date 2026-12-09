@@ -56,6 +56,7 @@ const ALL_LAYERS: NodeLayerCategory[] = ['frontend', 'api', 'backend', 'data', '
 const NO_GROUPING = new Set<NodeLayerCategory>();
 const MAX_NEIGHBORS = 16;
 const MAP_PADDING = { x: '7%', top: '76px', bottom: '52px' } as const;
+const MOBILE_MAP_PADDING = { x: '8%', top: '96px', bottom: '34px' } as const;
 
 function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }) {
   const {
@@ -126,6 +127,11 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
   const [edgeSelection, setEdgeSelection] = useState<{ id: string; raw: IntelligenceGraphEdge } | null>(null);
   const selectedEdge = edgeSelection?.raw ?? null;
   const selectedEdgeId = edgeSelection?.id ?? null;
+  const inspectorOpen = Boolean(selectedNodeId || selectedEdgeId);
+  const refit = useCallback(() => {
+    const mobile = window.matchMedia('(max-width: 767px)').matches;
+    void fitView({ padding: mobile ? MOBILE_MAP_PADDING : MAP_PADDING, duration: movementDuration });
+  }, [fitView, movementDuration]);
 
   const toggleClusterLayer = useCallback((layer: NodeLayerCategory) => {
     setGroupOverride((override) => {
@@ -258,11 +264,9 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
 
   useEffect(() => {
     if (layoutNodes.length === 0) return;
-    const id = window.setTimeout(() => {
-      void fitView({ padding: MAP_PADDING, duration: movementDuration });
-    }, 60);
+    const id = window.setTimeout(refit, 70);
     return () => window.clearTimeout(id);
-  }, [direction, collapsedLayers, activeLayers, fitView, layoutNodes.length, movementDuration, scope]);
+  }, [direction, collapsedLayers, activeLayers, layoutNodes.length, scope, inspectorOpen, refit]);
 
   const selectedRaw = selectedNodeId ? rawById.get(selectedNodeId) ?? null : null;
   const selectedFile = selectedRaw?.file || selectedRaw?.path || null;
@@ -549,7 +553,7 @@ function SystemMapCanvas({ onNavigate }: { onNavigate: (view: ViewKey) => void }
 
               <button
                 type="button"
-                onClick={() => void fitView({ padding: MAP_PADDING, duration: movementDuration })}
+                onClick={refit}
                 className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--surface-elevated)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
                 <Compass className="h-3.5 w-3.5" />
