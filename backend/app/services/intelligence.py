@@ -199,12 +199,71 @@ JS_SYMBOL_RE = re.compile(
     r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\s+([A-Za-z_][A-Za-z0-9_]*)|class\s+([A-Za-z_][A-Za-z0-9_]*)|const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)\s*=>|(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s+)?function\b)",
     re.MULTILINE,
 )
+# JSX element opening tags, e.g. `<SystemMapView ...>` or `<Row/>`. Captured
+# separately from `Foo(` so React component composition becomes a real edge.
+JS_JSX_TAG_RE = re.compile(r"<\s*([A-Z][A-Za-z0-9_]*)")
+# Control-flow keywords and builtins that would otherwise flood call edges.
+JS_NON_CALLS = {
+    "if",
+    "for",
+    "while",
+    "switch",
+    "catch",
+    "function",
+    "return",
+    "log",
+    "require",
+    "constructor",
+    "super",
+    "new",
+    "typeof",
+    "delete",
+    "await",
+    "yield",
+    "else",
+    "do",
+    "try",
+    "finally",
+    "throw",
+    "case",
+    "default",
+    "var",
+    "let",
+    "const",
+    "in",
+    "of",
+    "with",
+    "void",
+    "instanceof",
+    "console",
+    "Math",
+    "JSON",
+    "Object",
+    "Array",
+    "Promise",
+    "Number",
+    "Boolean",
+    "Date",
+    "RegExp",
+    "parseInt",
+    "parseFloat",
+    "isNaN",
+    "setTimeout",
+    "setInterval",
+    "clearTimeout",
+    "clearInterval",
+    "encodeURIComponent",
+    "decodeURIComponent",
+    "structuredClone",
+    "queueMicrotask",
+}
 
 
 def _js_symbols_and_imports(text: str, file_path: str):
     symbols = []
     imports = []
     calls = []
+    jsx_file = file_path.lower().endswith((".tsx", ".jsx"))
     for m in JS_IMPORT_RE.finditer(text):
         target = m.group(1) or m.group(3) or m.group(4)
         if target:
@@ -217,12 +276,20 @@ def _js_symbols_and_imports(text: str, file_path: str):
                     "confidence": "high" if target.startswith(".") else "medium",
                 }
             )
+    symbol_lines: list[tuple[int, str]] = []
     for m in JS_SYMBOL_RE.finditer(text):
         name = next((g for g in m.groups() if g), None)
         if not name:
             continue
-        kind = "class" if "class " in m.group(0) else "function"
         line = text[: m.start()].count("\n") + 1
+        if "class " in m.group(0):
+            kind, evidence = "class", "js-regex"
+        elif jsx_file and name[0].isupper():
+            # PascalCase in a .tsx/.jsx module is a React component by
+            # convention; the UI already layers `component` as frontend.
+            kind, evidence = "component", "js-jsx-component"
+        else:
+            kind, evidence = "function", "js-regex"
         symbols.append(
             {
                 "name": name,
@@ -230,30 +297,32 @@ def _js_symbols_and_imports(text: str, file_path: str):
                 "file": file_path,
                 "line": line,
                 "end_line": None,
-                "evidence": "js-regex",
+                "evidence": evidence,
                 "confidence": "medium",
             }
         )
+        symbol_lines.append((line, name))
+    symbol_lines.sort()
+
+    def _enclosing(line: int) -> str:
+        """Attribute a call to the nearest preceding top-level symbol."""
+        current = PurePosixPath(file_path).stem
+        for sym_line, sym_name in symbol_lines:
+            if sym_line > line:
+                break
+            current = sym_name
+        return current
+
     # simple call hints: foo(
     for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", text):
         name = m.group(1)
-        if name in {
-            "if",
-            "for",
-            "while",
-            "switch",
-            "catch",
-            "function",
-            "return",
-            "log",
-            "require",
-        }:
+        if name in JS_NON_CALLS:
             continue
         line = text[: m.start()].count("\n") + 1
         calls.append(
             {
                 "from_file": file_path,
-                "from_symbol": PurePosixPath(file_path).stem,
+                "from_symbol": _enclosing(line),
                 "to": name,
                 "kind": "call",
                 "line": line,
@@ -261,6 +330,24 @@ def _js_symbols_and_imports(text: str, file_path: str):
                 "confidence": "low",
             }
         )
+    # JSX composition: <Card /> is a call edge from the enclosing component.
+    if jsx_file:
+        for m in JS_JSX_TAG_RE.finditer(text):
+            name = m.group(1)
+            if len(name) < 2 or name in {"Fragment", "Props"}:
+                continue
+            line = text[: m.start()].count("\n") + 1
+            calls.append(
+                {
+                    "from_file": file_path,
+                    "from_symbol": _enclosing(line),
+                    "to": name,
+                    "kind": "call",
+                    "line": line,
+                    "evidence": "jsx-usage",
+                    "confidence": "medium",
+                }
+            )
     # dedupe
     seen = set()
     out = []

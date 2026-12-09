@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from app.services.intelligence import _build_graph, _detect_api_calls
+from app.services.intelligence import (
+    _build_graph,
+    _detect_api_calls,
+    _js_symbols_and_imports,
+)
 
 
 def test_detect_api_calls_and_route_matching(tmp_path):
@@ -63,3 +67,62 @@ def test_detect_api_calls_and_route_matching(tmp_path):
     ]
     assert api_edges
     assert all(e.get("evidence") for e in api_edges)
+
+
+def test_tsx_components_and_jsx_usage_are_extracted():
+    text = """\
+import { Button } from './Button';
+
+export function Card({ title }: Props) {
+  return <Button label={title} />;
+}
+
+const Row = () => <Card title="x" />;
+"""
+    symbols, imports, calls = _js_symbols_and_imports(text, "components/Card.tsx")
+    by_name = {s["name"]: s for s in symbols}
+
+    assert by_name["Card"]["kind"] == "component"
+    assert by_name["Row"]["kind"] == "component"
+    assert by_name["Card"]["evidence"] == "js-jsx-component"
+    assert any(i["to"] == "./Button" for i in imports)
+
+    # JSX composition is attributed to the enclosing component, not the file.
+    assert any(
+        c["from_symbol"] == "Card" and c["to"] == "Button" and c["evidence"] == "jsx-usage"
+        for c in calls
+    )
+    assert any(
+        c["from_symbol"] == "Row" and c["to"] == "Card" and c["evidence"] == "jsx-usage"
+        for c in calls
+    )
+    assert not any(c["to"] in {"return", "if"} for c in calls)
+
+    # Plain .ts PascalCase helpers are not promoted to components.
+    ts_symbols, _, _ = _js_symbols_and_imports(
+        "export function BuildThing(a: number) { return a; }\n", "lib/util.ts"
+    )
+    assert ts_symbols[0]["kind"] == "function"
+
+
+def test_jsx_component_composition_becomes_a_graph_edge():
+    text = (
+        "export function Button() { return <button />; }\n"
+        "export function Card() { return <Button />; }\n"
+    )
+    symbols, _, calls = _js_symbols_and_imports(text, "components/ui.tsx")
+    graph = _build_graph(
+        paths=["components/ui.tsx"],
+        imports=[],
+        routes=[],
+        models=[],
+        entrypoints=[],
+        calls=calls,
+        symbols=symbols,
+    )
+    assert any(
+        e["kind"] == "calls"
+        and e["from"].startswith("sym:components/ui.tsx:Card")
+        and e["to"].startswith("sym:components/ui.tsx:Button")
+        for e in graph["edges"]
+    )
