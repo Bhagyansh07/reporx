@@ -35,15 +35,21 @@ def get_engine() -> AsyncEngine | None:
     if not settings.database_url:
         return None
     if _engine is None:
+        db_url = normalize_database_url(settings.database_url)
+        # API timestamps are ISO-8601 UTC; keep DB reads in UTC even when the
+        # server default timezone is local (the demo cluster runs IST).
+        connect_args: dict[str, object] = {"options": "-c timezone=UTC"}
+        if ":6543/" in db_url or db_url.endswith(":6543"):
+            # Supavisor transaction pooling does not support session-bound prepared statements.
+            connect_args["prepare_threshold"] = None
         _engine = create_async_engine(
-            normalize_database_url(settings.database_url),
+            db_url,
             pool_pre_ping=True,
-            pool_size=5,
+            pool_size=4,
             max_overflow=2,
+            pool_timeout=15,
             pool_recycle=1800,
-            # API timestamps are ISO-8601 UTC; keep DB reads in UTC even when the
-            # server default timezone is local (the demo cluster runs IST).
-            connect_args={"options": "-c timezone=UTC"},
+            connect_args=connect_args,
         )
     return _engine
 

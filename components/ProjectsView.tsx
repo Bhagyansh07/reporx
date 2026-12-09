@@ -118,10 +118,31 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
     );
   }
 
+  const normalizeGithubUrl = (value: string): string => {
+    let raw = value.trim();
+    if (!raw) return '';
+    if (/^(?:www\.|m\.)?github\.com\//i.test(raw)) {
+      raw = `https://${raw}`;
+    }
+    try {
+      const parsed = new URL(raw);
+      if (/^(?:www\.|m\.)?github\.com$/i.test(parsed.hostname)) {
+        parsed.hostname = 'github.com';
+        parsed.protocol = 'https:';
+        parsed.search = '';
+        parsed.hash = '';
+        return parsed.toString().replace(/\/+$/, '');
+      }
+    } catch {
+      // Leave invalid strings as-is for validation feedback.
+    }
+    return raw;
+  };
+
   const validateGithubUrl = (value: string): string | null => {
-    const trimmed = value.trim();
-    if (!trimmed) return 'Enter a public GitHub repository URL.';
-    if (!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/.test(trimmed)) {
+    const normalized = normalizeGithubUrl(value);
+    if (!normalized) return 'Enter a public GitHub repository URL.';
+    if (!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/.test(normalized)) {
       return 'Use a valid GitHub repository URL like https://github.com/owner/repo';
     }
     return null;
@@ -129,13 +150,15 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
 
   const handleGithubSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const err = validateGithubUrl(githubUrl);
+    if (busy === 'import:github') return;
+    const normalizedUrl = normalizeGithubUrl(githubUrl);
+    const err = validateGithubUrl(normalizedUrl);
     if (err) {
       setGithubErr(err);
       return;
     }
     setGithubErr(null);
-    const ok = await importGithubRepo(githubUrl, githubRef);
+    const ok = await importGithubRepo(normalizedUrl, githubRef);
     if (ok) {
       setGithubUrl('');
       setGithubRef('');
@@ -208,7 +231,7 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
             <form onSubmit={(event) => void handleGithubSubmit(event)} className="atlas-import-card">
               <div>
                 <label className="field-label" htmlFor="import-gh-url">Repository URL</label>
-                <input id="import-gh-url" type="url" className="input mt-1.5 font-mono"
+                <input id="import-gh-url" type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="input mt-1.5 font-mono"
                   value={githubUrl} onChange={(event) => { setGithubUrl(event.target.value); if (githubErr) setGithubErr(null); }}
                   placeholder="https://github.com/owner/repository" autoComplete="off" />
               </div>
@@ -224,7 +247,7 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
               </div>
               {githubErr && <p className="inline-error" role="alert">{githubErr}</p>}
               <div className="atlas-import-actions">
-                <Button type="submit" variant="primary" disabled={status === 'loading' || !githubUrl.trim()} loading={busy === 'import:github'}>
+                <Button type="submit" variant="primary" disabled={status === 'loading' || busy === 'import:github' || !githubUrl.trim()} loading={busy === 'import:github'}>
                   <span>Import &amp; Analyze</span><ArrowRight className="h-4 w-4" />
                 </Button>
               </div>
@@ -241,7 +264,7 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
                 {pickedFile ? <CheckCircle2 size={20} className="text-[var(--good)]" /> : <UploadCloud size={20} />}
                 <div className="min-w-0">
                   <div className="break-all font-medium">{pickedFile?.name ?? 'Drop a project archive here'}</div>
-                  <p className="text-xs text-[var(--text-muted)]">{pickedFile ? `${formatBytes(pickedFile.size)} · Ready to upload` : 'ZIP archive up to 25 MB or 500 files.'}</p>
+                  <p className="text-xs text-[var(--text-muted)]">{pickedFile ? `${formatBytes(pickedFile.size)} · Ready to upload` : 'ZIP archive up to 25 MB or 2,500 files.'}</p>
                 </div>
                 <Button size="sm" variant="subtle" onClick={() => fileInputRef.current?.click()}>
                   {pickedFile ? 'Choose another file' : 'Browse ZIP files'}
@@ -249,7 +272,7 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
               </div>
               {zipErr && <p className="inline-error" role="alert">{zipErr}</p>}
               <div className="atlas-import-actions">
-                <Button variant="primary" disabled={status === 'loading' || !pickedFile} loading={busy === 'import:zip'} onClick={() => void handleZipSubmit()}>
+                <Button variant="primary" disabled={status === 'loading' || busy === 'import:zip' || !pickedFile} loading={busy === 'import:zip'} onClick={() => void handleZipSubmit()}>
                   <span>Upload &amp; Analyze</span><ArrowRight className="h-4 w-4" />
                 </Button>
                 <p className="text-xs text-[var(--text-muted)]">Potential secrets are scanned and redacted before storage.</p>

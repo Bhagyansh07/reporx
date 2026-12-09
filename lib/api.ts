@@ -147,11 +147,11 @@ export const api = {
   base: API_BASE,
 
   health(): Promise<Health> {
-    return request('/health').then(asJson<Health>);
+    return request('/health', { timeoutMs: 12000 }).then(asJson<Health>);
   },
 
   meta(): Promise<MetaConfig> {
-    return request('/meta/config').then(asJson<MetaConfig>);
+    return request('/meta/config', { timeoutMs: 12000 }).then(asJson<MetaConfig>);
   },
 
   demoToken(clientId: string): Promise<DemoToken> {

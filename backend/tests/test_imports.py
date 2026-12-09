@@ -93,6 +93,8 @@ def _zip(entries: dict[str, bytes | str], *, top: str | None = None) -> bytes:
 def test_github_url_allowlist() -> None:
     assert parse_github_url("https://github.com/acme/demo") == ("acme", "demo", None)
     assert parse_github_url("https://github.com/acme/demo.git") == ("acme", "demo", None)
+    assert parse_github_url("https://m.github.com/acme/demo") == ("acme", "demo", None)
+    assert parse_github_url("https://www.github.com/acme/demo/") == ("acme", "demo", None)
     assert parse_github_url("https://github.com/acme/demo/tree/main") == (
         "acme",
         "demo",
@@ -190,6 +192,13 @@ def test_ignored_directories_are_stripped() -> None:
     )
     files = extract_zip(data)
     assert [item.path for item in files] == ["app.py"]
+
+
+def test_extract_zip_allows_full_stack_repos_above_500_files() -> None:
+    entries = {f"src/mod_{idx}.py": f"x = {idx}\n" for idx in range(600)}
+    files = extract_zip(_zip(entries, top="owner-repo-deadbeef"), strip_single_root=True)
+    assert len(files) == 600
+    assert files[0].path.startswith("src/mod_")
 
 
 def test_secret_redaction_and_taint_quarantine() -> None:

@@ -1,4 +1,4 @@
-﻿AGENT: Antigravity (Sole Lead Engineer / Frontend + Integration + Deployment QA)
+AGENT: Antigravity (Sole Lead Engineer / Frontend + Integration + Deployment QA)
 CURRENT TASK: Completed P0 Full-Stack Integration, Supabase Auth, Hybrid Cloudflare Pages + Tunnel Deployment, and No-Mock E2E Verification
 CURRENT FILES:
 - Frontend: app/app/page.tsx, app/globals.css, app/atlas.css, app/atlas-workspace.css, app/icon.svg, app/layout.tsx, app/login/page.tsx, app/page.tsx, app/signup/page.tsx, components/**, lib/**, public/atlas/*

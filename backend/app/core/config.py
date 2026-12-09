@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_per_minute: int = 60
     runs_per_hour: int = 10
-    imports_per_hour: int = 5
+    imports_per_hour: int = 30
 
     # --- admin ----------------------------------------------------------
     # Comma-separated platform-admin emails. Not a tenant role; see brain/22 §7.

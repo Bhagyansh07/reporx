@@ -392,7 +392,13 @@ export default function Shell({
           <div className="flex items-center gap-2">
             <StatusDot tone="warn" />
             <span>
-              Backend API is unreachable. Start FastAPI on <code className="mono">http://localhost:8000</code> to import repositories, view System Map data, and run security scans.
+              {typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname) ? (
+                <>
+                  Backend API is unreachable. Start FastAPI on <code className="mono">http://localhost:8000</code> to import repositories, view System Map data, and run security scans.
+                </>
+              ) : (
+                'Backend API is currently unreachable or reconnecting. Ensure the RepoRx API service / tunnel is running on the host machine, then click Retry API.'
+              )}
             </span>
           </div>
           <div className="flex items-center gap-2">

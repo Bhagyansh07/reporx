@@ -35,8 +35,8 @@ from app.services.projects import get_project
 MAX_ZIP_BYTES = 25 * 1024 * 1024
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_TOTAL_BYTES = 250 * 1024 * 1024
-MAX_ENTRIES = 500
-MAX_FILES = 500
+MAX_ENTRIES = 20_000
+MAX_FILES = 2500
 MAX_PATH_LENGTH = 300
 MAX_DEPTH = 12
 MAX_READ_BYTES = 512 * 1024
@@ -112,7 +112,7 @@ def parse_github_url(url: str) -> tuple[str, str, str | None]:
         raise ImportRejected("GitHub import needs a full https://github.com/... URL.")
     if parsed.username or parsed.password:
         raise ImportRejected("This URL contains credentials. Remove them and try again.")
-    if (parsed.hostname or "").lower() != "github.com":
+    if (parsed.hostname or "").lower() not in {"github.com", "www.github.com", "m.github.com"}:
         raise ImportRejected("Only github.com URLs are allowed for GitHub import.")
     if port is not None:
         raise ImportRejected("Only the default GitHub port is allowed.")
@@ -212,7 +212,9 @@ def _validate_zip_entries(
 ) -> list[tuple[str, zipfile.ZipInfo]]:
     infos = archive.infolist()
     if len(infos) > MAX_ENTRIES:
-        raise ImportRejected("This archive contains more than 500 entries. Import blocked.")
+        raise ImportRejected(
+            f"This archive contains more than {MAX_ENTRIES:,} entries. Import blocked."
+        )
 
     names: dict[tuple[str, ...], tuple[str, ...]] = {}
     files: set[tuple[str, ...]] = set()
@@ -248,7 +250,9 @@ def _validate_zip_entries(
         entries.append(("/".join(parts), info))
 
     if len(entries) > MAX_FILES:
-        raise ImportRejected("This archive contains more than 500 files. Import blocked.")
+        raise ImportRejected(
+            f"This archive contains more than {MAX_FILES:,} files. Import blocked."
+        )
     if total > MAX_TOTAL_BYTES:
         raise ImportRejected("This archive expands beyond the size limit. Import blocked.")
     if total > archive_size * EXPANSION_RATIO:
@@ -435,7 +439,7 @@ async def _import_archive(
         prepared, secret_count, taint_count, findings = await asyncio.to_thread(
             _prepare_archive, data, kind == "github"
         )
-        _write_tree(tenant_id, import_id, prepared)
+        await asyncio.to_thread(_write_tree, tenant_id, import_id, prepared)
     except ImportRejected as exc:
         raise ApiError("IMPORT_REJECTED", str(exc), 400) from exc
     except OSError as exc:
@@ -483,34 +487,62 @@ async def create_zip_import(
     )
 
 
+async def _stream_zip_from_url(
+    client: httpx.AsyncClient, url: str, headers: dict[str, str]
+) -> tuple[int, bytes | None]:
+    async with client.stream("GET", url, headers=headers) as response:
+        if response.status_code in {401, 404}:
+            raise ImportRejected("This repository is private or does not exist.")
+        if response.status_code in {403, 429}:
+            return response.status_code, None
+        if not response.is_success:
+            raise ApiError(
+                "SERVICE_UNAVAILABLE",
+                "GitHub could not serve this repository right now.",
+                503,
+            )
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in response.aiter_bytes():
+            total += len(chunk)
+            if total > MAX_ZIP_BYTES:
+                raise ImportRejected("This repository is larger than the 25MB limit.")
+            chunks.append(chunk)
+        return response.status_code, b"".join(chunks)
+
+
 async def _download_github_zip(owner: str, repo: str, ref: str | None) -> bytes:
-    url = f"https://api.github.com/repos/{owner}/{repo}/zipball"
+    api_url = f"https://api.github.com/repos/{owner}/{repo}/zipball"
+    archive_ref = "HEAD"
     if ref:
         if any(part in {"", ".", ".."} for part in ref.split("/")):
             raise ImportRejected("That GitHub branch or tag is not valid.")
-        url = f"{url}/{quote(ref, safe='')}"
+        api_url = f"{api_url}/{quote(ref, safe='')}"
+        archive_ref = quote(ref, safe="/")
+    archive_url = f"https://github.com/{owner}/{repo}/archive/{archive_ref}.zip"
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "RepoRx/1.0"}
     # Imports are public. Integration credentials must never grant an importer
     # access to repositories private to the service account.
+    timeout = httpx.Timeout(45.0, connect=15.0)
     try:
-        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-            async with client.stream("GET", url, headers=headers) as response:
-                if response.status_code in {401, 404}:
-                    raise ImportRejected("This repository is private or does not exist.")
-                if not response.is_success:
-                    raise ApiError(
-                        "SERVICE_UNAVAILABLE",
-                        "GitHub could not serve this repository right now.",
-                        503,
-                    )
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in response.aiter_bytes():
-                    total += len(chunk)
-                    if total > MAX_ZIP_BYTES:
-                        raise ImportRejected("This repository is larger than the 25MB limit.")
-                    chunks.append(chunk)
-                return b"".join(chunks)
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            status, body = await _stream_zip_from_url(client, api_url, headers)
+            if body is not None:
+                return body
+            # GitHub API unauthenticated zipball can rate-limit at 60/hr per IP;
+            # fall back to the public web archive download which redirects to codeload.
+            _, fallback_body = await _stream_zip_from_url(
+                client,
+                archive_url,
+                {"User-Agent": "RepoRx/1.0"},
+            )
+            if fallback_body is not None:
+                return fallback_body
+            raise ApiError(
+                "SERVICE_UNAVAILABLE",
+                "GitHub rate-limited archive downloads right now. Try again shortly or upload a ZIP.",
+                503,
+            )
     except httpx.HTTPError as exc:
         raise ApiError(
             "SERVICE_UNAVAILABLE", "GitHub import is unavailable right now.", 503

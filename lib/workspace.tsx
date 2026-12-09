@@ -445,36 +445,53 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
       const [tenant, projects] = await Promise.all([api.tenant(token), api.projects(token)]);
       const storedProjectId = readStorage(ACTIVE_PROJECT_KEY);
-      const preferredId =
-        (storedProjectId && projects.some((p) => p.id === storedProjectId)
-          ? storedProjectId
-          : projects[0]?.id) ?? null;
-      patch({ tenant, projects, activeProjectId: preferredId });
-      if (preferredId) writeStorage(ACTIVE_PROJECT_KEY, preferredId);
+      let chosenId: string | null = null;
+      setState((prev) => {
+        const merged = [...prev.projects];
+        for (const p of projects) {
+          if (!merged.some((existing) => existing.id === p.id)) merged.push(p);
+        }
+        const preferred =
+          (prev.activeProjectId && merged.some((p) => p.id === prev.activeProjectId)
+            ? prev.activeProjectId
+            : null) ??
+          (storedProjectId && merged.some((p) => p.id === storedProjectId)
+            ? storedProjectId
+            : merged[0]?.id ?? null);
+        chosenId = preferred;
+        const activeProject = merged.find((p) => p.id === preferred) ?? prev.activeProject ?? null;
+        return {
+          ...prev,
+          tenant,
+          projects: merged.length ? merged : projects,
+          activeProjectId: preferred,
+          activeProject,
+        };
+      });
+      if (chosenId) writeStorage(ACTIVE_PROJECT_KEY, chosenId);
 
-      // Load secondary telemetry in the background so workspace interactive shell renders promptly.
+      if (chosenId) {
+        await loadProjectIntelligenceBundle(token, chosenId).catch(() => null);
+        void Promise.allSettled([
+          api.spec(token, chosenId).catch(() => null),
+          api.runs(token, chosenId).catch(() => [] as Run[]),
+        ]).then(async ([specRes, runsRes]) => {
+          const spec = specRes.status === 'fulfilled' ? specRes.value : null;
+          const runs = runsRes.status === 'fulfilled' ? runsRes.value : [];
+          patch({ spec, runs });
+          if (runs[0]) {
+            await loadRun(token, runs[0].id).catch(() => null);
+          }
+        });
+      }
+
+      // Load secondary telemetry after core project/map data so DB connection pool is never starved.
       void Promise.allSettled([
         loadProvidersFor(token),
         loadApisFor(token),
         loadUsageFor(token),
         loadPolicyFor(token),
       ]);
-
-      if (preferredId) {
-        const [, intelResult] = await Promise.allSettled([
-          Promise.all([
-            api.spec(token, preferredId).catch(() => null),
-            api.runs(token, preferredId).catch(() => [] as Run[]),
-          ]).then(async ([spec, runs]) => {
-            patch({ spec, runs });
-            if (runs[0]) {
-              await loadRun(token, runs[0].id).catch(() => null);
-            }
-          }),
-          loadProjectIntelligenceBundle(token, preferredId).catch(() => null),
-        ]);
-        void intelResult;
-      }
     },
     [
       loadApisFor,
@@ -489,57 +506,86 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const bootstrap = useCallback(async () => {
     patch({ status: 'loading', error: null, mode: 'loading' });
+    const fetchMetaWithRetry = async (): Promise<MetaConfig> => {
+      try {
+        return await api.meta();
+      } catch (firstError) {
+        await new Promise((resolve) => globalThis.setTimeout(resolve, 650));
+        try {
+          return await api.meta();
+        } catch {
+          throw firstError;
+        }
+      }
+    };
+
     try {
-      const [meta, health] = await Promise.all([api.meta(), api.health()]);
-      patch({ meta, health });
+      // Do not block initial shell render on /health's DB round-trip; refresh health in background.
+      void api.health().then((health) => patch({ health })).catch(() => {});
 
       let stored = readStorage(TOKEN_KEY);
+      const [meta, initialUser] = await Promise.all([
+        fetchMetaWithRetry(),
+        stored ? api.me(stored).catch(() => null) : Promise.resolve(null),
+      ]);
+      patch({ meta });
+
+      const finishAuthenticatedBoot = (authToken: string, authUser: SessionUser) => {
+        patch({
+          token: authToken,
+          user: authUser,
+          status: 'ready',
+          mode: meta.features.database ? 'db' : 'preview',
+          busy: 'sync',
+        });
+        void loadWorkspace(authToken, meta)
+          .catch(() => {})
+          .finally(() => {
+            setState((prev) => (prev.busy === 'sync' ? { ...prev, busy: null } : prev));
+          });
+      };
+
+      if (stored && initialUser) {
+        finishAuthenticatedBoot(stored, initialUser);
+        return;
+      }
+
       if (stored) {
-        try {
-          const user = await api.me(stored);
-          patch({ token: stored, user });
-          await loadWorkspace(stored, meta);
-          patch({ status: 'ready', mode: meta.features.database ? 'db' : 'preview' });
-          return;
-        } catch {
-          const refresh = readStorage(REFRESH_TOKEN_KEY);
-          const supa = resolveSupabaseAuth(meta.auth, meta.demo_mode);
-          if (supa.configured && refresh && supa.url && supa.anonKey) {
-            try {
-              const refreshRes = await fetch(
-                `${supa.url}/auth/v1/token?grant_type=refresh_token`,
-                {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json', apikey: supa.anonKey },
-                  body: JSON.stringify({ refresh_token: refresh }),
-                },
-              );
-              if (refreshRes.ok) {
-                const refreshed = (await refreshRes.json()) as {
-                  access_token?: string;
-                  refresh_token?: string;
-                };
-                if (refreshed.access_token) {
-                  stored = refreshed.access_token;
-                  writeStorage(TOKEN_KEY, refreshed.access_token);
-                  if (refreshed.refresh_token) {
-                    writeStorage(REFRESH_TOKEN_KEY, refreshed.refresh_token);
-                  }
-                  const user = await api.me(stored);
-                  patch({ token: stored, user });
-                  await loadWorkspace(stored, meta);
-                  patch({ status: 'ready', mode: meta.features.database ? 'db' : 'preview' });
-                  return;
+        const refresh = readStorage(REFRESH_TOKEN_KEY);
+        const supa = resolveSupabaseAuth(meta.auth, meta.demo_mode);
+        if (supa.configured && refresh && supa.url && supa.anonKey) {
+          try {
+            const refreshRes = await fetch(
+              `${supa.url}/auth/v1/token?grant_type=refresh_token`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', apikey: supa.anonKey },
+                body: JSON.stringify({ refresh_token: refresh }),
+              },
+            );
+            if (refreshRes.ok) {
+              const refreshed = (await refreshRes.json()) as {
+                access_token?: string;
+                refresh_token?: string;
+              };
+              if (refreshed.access_token) {
+                stored = refreshed.access_token;
+                writeStorage(TOKEN_KEY, refreshed.access_token);
+                if (refreshed.refresh_token) {
+                  writeStorage(REFRESH_TOKEN_KEY, refreshed.refresh_token);
                 }
+                const user = await api.me(stored);
+                finishAuthenticatedBoot(stored, user);
+                return;
               }
-            } catch {
-              // Refresh failed; fall through to re-auth.
             }
+          } catch {
+            // Refresh failed; fall through to re-auth.
           }
-          writeStorage(TOKEN_KEY, null);
-          writeStorage(REFRESH_TOKEN_KEY, null);
-          writeStorage(ACTIVE_PROJECT_KEY, null);
         }
+        writeStorage(TOKEN_KEY, null);
+        writeStorage(REFRESH_TOKEN_KEY, null);
+        writeStorage(ACTIVE_PROJECT_KEY, null);
       }
 
       if (!meta.demo_mode) {
@@ -555,12 +601,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         // Keep token-signed identity if /auth/me falls back.
       }
       writeStorage(TOKEN_KEY, demo.access_token);
-      patch({ token: demo.access_token, user });
-      await loadWorkspace(demo.access_token, meta);
-      patch({
-        status: 'ready',
-        mode: meta.features.database ? 'db' : 'preview',
-      });
+      finishAuthenticatedBoot(demo.access_token, user);
     } catch (error) {
       patch({
         status: 'error',
