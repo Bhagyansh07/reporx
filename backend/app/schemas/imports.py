@@ -47,3 +47,33 @@ class ImportFileOut(BaseModel):
     truncated: bool
     binary: bool
     content: str
+
+
+class ImportRef(BaseModel):
+    """Compact identity of one snapshot in a diff."""
+
+    id: UUID
+    kind: str
+    source: str | None = None
+    status: str
+    file_count: int
+    total_bytes: int
+    created_at: datetime | None = None
+
+
+class ImportFileDiff(BaseModel):
+    path: str
+    status: str
+    base_size: int | None = None
+    head_size: int | None = None
+    base_sha256: str | None = None
+    head_sha256: str | None = None
+
+
+class ImportDiffOut(BaseModel):
+    base: ImportRef
+    head: ImportRef
+    summary: dict[str, int]
+    bytes_delta: int
+    files: list[ImportFileDiff]
+    truncated: bool

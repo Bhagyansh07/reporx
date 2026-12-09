@@ -184,6 +184,34 @@ def test_secret_redaction_and_taint_quarantine() -> None:
     assert all("value" not in finding for finding in findings)
 
 
+def test_diff_file_sets_classifies_sorts_and_caps() -> None:
+    base = [
+        {"path": "same.py", "size": 10, "sha256": "aa"},
+        {"path": "changed.py", "size": 10, "sha256": "bb"},
+        {"path": "gone.py", "size": 5, "sha256": "cc"},
+    ]
+    head = [
+        {"path": "same.py", "size": 10, "sha256": "aa"},
+        {"path": "changed.py", "size": 12, "sha256": "dd"},
+        {"path": "new.py", "size": 3, "sha256": "ee"},
+    ]
+    summary, files, truncated = imports_service.diff_file_sets(base, head)
+    assert summary == {"added": 1, "removed": 1, "modified": 1, "unchanged": 1}
+    assert [item["path"] for item in files] == ["new.py", "gone.py", "changed.py", "same.py"]
+    modified = next(item for item in files if item["path"] == "changed.py")
+    assert modified["base_size"] == 10 and modified["head_size"] == 12
+    assert modified["base_sha256"] == "bb" and modified["head_sha256"] == "dd"
+    assert files[0]["base_sha256"] is None and files[0]["head_sha256"] == "ee"
+    assert files[1]["base_sha256"] == "cc" and files[1]["head_sha256"] is None
+    assert truncated is False
+
+    big_base = [{"path": f"f{i}.py", "size": 1, "sha256": str(i)} for i in range(3)]
+    big_head = [{"path": f"f{i}.py", "size": 1, "sha256": str(i)} for i in range(2001)]
+    _, capped, was_truncated = imports_service.diff_file_sets(big_base, big_head)
+    assert was_truncated is True
+    assert len(capped) == imports_service.MAX_DIFF_FILES
+
+
 def test_imports_without_database_are_unavailable() -> None:
     user_id = uuid.uuid4()
     with _make_client(database_url="") as client:
@@ -343,3 +371,105 @@ def test_import_cross_tenant_is_hidden() -> None:
             assert cross.status_code == 404
     finally:
         _cleanup(tenant_ids=tenant_ids, user_ids=[owner, other])
+
+
+@pytest.mark.skipif(not TEST_DB, reason="needs REPORX_TEST_DATABASE_URL")
+def test_import_diff_tracks_added_removed_and_modified_files() -> None:
+    owner = uuid.uuid4()
+    tenant_ids: list[uuid.UUID] = []
+    try:
+        with _make_client(database_url=TEST_DB) as client:
+            tenant = _tenant_for(client, owner, "diff-owner@example.test")
+            tenant_ids.append(tenant)
+            project_id = _project_for(client, owner, tenant)
+            headers = _auth(owner, "diff-owner@example.test", tenant_id=tenant)
+
+            # One snapshot is not a diff.
+            first = client.post(
+                f"/api/projects/{project_id}/imports/upload",
+                headers=headers,
+                files={
+                    "file": (
+                        "one.zip",
+                        _zip({"keep.txt": "same\n", "edit.txt": "one\n", "gone.txt": "bye\n"}),
+                        "application/zip",
+                    )
+                },
+            )
+            assert first.status_code == 201, first.text
+            first_id = first.json()["id"]
+            not_yet = client.get(f"/api/projects/{project_id}/imports/diff", headers=headers)
+            assert not_yet.status_code == 400
+            assert not_yet.json()["error"]["code"] == "VALIDATION"
+
+            second = client.post(
+                f"/api/projects/{project_id}/imports/upload",
+                headers=headers,
+                files={
+                    "file": (
+                        "two.zip",
+                        _zip(
+                            {
+                                "keep.txt": "same\n",
+                                "edit.txt": "two is longer\n",
+                                "new.txt": "hello\n",
+                            }
+                        ),
+                        "application/zip",
+                    )
+                },
+            )
+            assert second.status_code == 201, second.text
+            second_id = second.json()["id"]
+
+            latest = client.get(f"/api/projects/{project_id}/imports/diff", headers=headers)
+            assert latest.status_code == 200, latest.text
+            body = latest.json()
+            assert body["base"]["id"] == first_id
+            assert body["head"]["id"] == second_id
+            assert body["summary"] == {
+                "added": 1,
+                "removed": 1,
+                "modified": 1,
+                "unchanged": 1,
+            }
+            assert body["truncated"] is False
+            assert body["bytes_delta"] == second.json()["total_bytes"] - first.json()["total_bytes"]
+            by_path = {item["path"]: item["status"] for item in body["files"]}
+            assert by_path == {
+                "new.txt": "added",
+                "gone.txt": "removed",
+                "edit.txt": "modified",
+                "keep.txt": "unchanged",
+            }
+
+            explicit = client.get(
+                f"/api/projects/{project_id}/imports/diff",
+                headers=headers,
+                params={"base_id": first_id, "head_id": second_id},
+            )
+            assert explicit.status_code == 200
+            assert explicit.json()["summary"] == body["summary"]
+
+            same = client.get(
+                f"/api/projects/{project_id}/imports/diff",
+                headers=headers,
+                params={"base_id": first_id, "head_id": first_id},
+            )
+            assert same.status_code == 400
+
+            half = client.get(
+                f"/api/projects/{project_id}/imports/diff",
+                headers=headers,
+                params={"base_id": first_id},
+            )
+            assert half.status_code == 400
+
+            foreign = client.get(
+                f"/api/projects/{project_id}/imports/diff",
+                headers=headers,
+                params={"base_id": str(uuid.uuid4()), "head_id": second_id},
+            )
+            assert foreign.status_code == 404
+    finally:
+        _cleanup(tenant_ids=tenant_ids, user_ids=[owner])

@@ -13,7 +13,7 @@ Base: `/api`. Auth: `Authorization: Bearer <supabase_jwt>` in production, or a l
 | Providers | `GET /providers`, `POST /providers/{name}/key`, `DELETE /providers/{name}/key`, `POST /providers/{name}/test`, `GET /providers/usage` |
 | Mesh | `GET /apis`, `POST /apis/{name}/test`, `POST /apis/{name}/kill`, `POST /apis/{name}/restore` |
 | Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}` |
-| Imports | `POST /projects/{id}/imports/github`, `POST /projects/{id}/imports/upload`, `GET /projects/{id}/imports`, `GET /imports/{id}/tree`, `GET /imports/{id}/file` |
+| Imports | `POST /projects/{id}/imports/github`, `POST /projects/{id}/imports/upload`, `GET /projects/{id}/imports`, `GET /projects/{id}/imports/diff`, `GET /imports/{id}/tree`, `GET /imports/{id}/file` |
 | Intelligence | `GET /projects/{id}/intelligence`, `GET /projects/{id}/sbom`, `POST /projects/{id}/ai-review`, `GET /runs/{id}/report` |
 | Spec | `POST /spec/clarify`, `POST /spec/generate`, `GET/PATCH /spec/{project_id}`, `GET/POST /spec/{project_id}/constitution`, `POST /spec/{project_id}/export`, `GET /spec/{project_id}/checks` |
 | Runs | `POST /runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/events`, `GET /runs/{id}/nodes`, `GET /runs/{id}/nodes/{node_id}`, `POST /runs/{id}/actions`, `GET /runs/{id}/log`, `GET /runs/{id}/trace` |
@@ -25,6 +25,8 @@ Base: `/api`. Auth: `Authorization: Bearer <supabase_jwt>` in production, or a l
 Provider `status` ∈ `live | configured | mock | down | unconfigured`. `configured` means an operator set the endpoint but no probe has verified it; `mock` is a simulated demo provider; `unconfigured` means no key or endpoint. A local Ollama endpoint is real even in demo mode and is never labelled `simulated`.
 
 `POST /projects/{id}/ai-review` body `{ question, provider_mode? }`. Response adds `simulated`, `provider`, `model`, `context_files`, `citations[{file,line,end_line,reason}]`, and `retrieval{mode,chunks_scanned,chunks_used,files_used}`. Citations are produced by deterministic retrieval over the imported snapshot, not by the model, so they stay truthful when the LLM is unavailable (`simulated=true`, `provider="template"`). Symbol mentions from the intelligence index are pinned to their declaration line first; remaining citations are BM25-ranked `path:line` chunks.
+
+`GET /projects/{id}/imports/diff?base_id=&head_id=` diffs two snapshots of one project. Omit both ids to compare the two most recent imports. Each file is `added | removed | modified | unchanged` by path + `sha256` from `imports.meta`; only metadata is read, so a diff never returns file contents. Response: `{ base, head, summary{added,removed,modified,unchanged}, bytes_delta, files[{path,status,base_size,head_size,base_sha256,head_sha256}], truncated }`.
 
 ## 2. Error format
 

@@ -536,6 +536,110 @@ def build_tree(files: list[dict], *, max_depth: int = MAX_DEPTH) -> list[dict[st
     return render(root, "", 1)
 
 
+DIFF_ORDER = {"added": 0, "removed": 1, "modified": 2, "unchanged": 3}
+MAX_DIFF_FILES = 2000
+
+
+def diff_file_sets(
+    base_files: list[dict], head_files: list[dict]
+) -> tuple[dict[str, int], list[dict[str, object]], bool]:
+    """Compare two import manifests by path + sha256.
+
+    Only metadata from `imports.meta` is used, so a diff never reads file
+    contents and cannot leak a redacted value. A file whose sha256 changed is
+    `modified`, not merely resized.
+    """
+    base = {str(item.get("path")): item for item in base_files if item.get("path")}
+    head = {str(item.get("path")): item for item in head_files if item.get("path")}
+
+    summary = {status: 0 for status in DIFF_ORDER}
+    files: list[dict[str, object]] = []
+    for path in sorted(set(base) | set(head)):
+        before = base.get(path)
+        after = head.get(path)
+        if before is None:
+            status = "added"
+        elif after is None:
+            status = "removed"
+        elif before.get("sha256") != after.get("sha256"):
+            status = "modified"
+        else:
+            status = "unchanged"
+        summary[status] += 1
+        files.append(
+            {
+                "path": path,
+                "status": status,
+                "base_size": int(before.get("size", 0)) if before else None,
+                "head_size": int(after.get("size", 0)) if after else None,
+                "base_sha256": before.get("sha256") if before else None,
+                "head_sha256": after.get("sha256") if after else None,
+            }
+        )
+
+    files.sort(key=lambda item: (DIFF_ORDER[str(item["status"])], str(item["path"])))
+    truncated = len(files) > MAX_DIFF_FILES
+    return summary, files[:MAX_DIFF_FILES], truncated
+
+
+def import_ref(record: ProjectImport) -> dict[str, object]:
+    return {
+        "id": record.id,
+        "kind": record.kind,
+        "source": record.source,
+        "status": record.status,
+        "file_count": record.file_count,
+        "total_bytes": record.total_bytes,
+        "created_at": record.created_at,
+    }
+
+
+async def diff_imports(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    project_id: UUID,
+    base_id: UUID | None = None,
+    head_id: UUID | None = None,
+) -> dict[str, object]:
+    """Diff two imports of a project, defaulting to the two most recent."""
+    records = await list_imports(session, tenant_id=tenant_id, project_id=project_id)
+    if base_id is None and head_id is None:
+        if len(records) < 2:
+            raise ApiError(
+                "VALIDATION",
+                "Need at least two imports to diff this project.",
+                400,
+            )
+        head, base = records[0], records[1]
+    elif base_id is None or head_id is None:
+        raise ApiError(
+            "VALIDATION",
+            "Pass both base_id and head_id, or omit both to diff the two latest imports.",
+            400,
+        )
+    else:
+        if base_id == head_id:
+            raise ApiError("VALIDATION", "base_id and head_id must be different imports.", 400)
+        by_id = {record.id: record for record in records}
+        base = by_id.get(base_id)
+        head = by_id.get(head_id)
+        if base is None or head is None:
+            raise ApiError("NOT_FOUND", "Import not found for this project.", 404)
+
+    base_files = base.meta.get("files", []) if base.meta else []
+    head_files = head.meta.get("files", []) if head.meta else []
+    summary, files, truncated = diff_file_sets(base_files, head_files)
+    return {
+        "base": import_ref(base),
+        "head": import_ref(head),
+        "summary": summary,
+        "bytes_delta": int(head.total_bytes) - int(base.total_bytes),
+        "files": files,
+        "truncated": truncated,
+    }
+
+
 async def get_import_file(
     session: AsyncSession, *, tenant_id: UUID, import_id: UUID, path: str
 ) -> dict[str, object]:

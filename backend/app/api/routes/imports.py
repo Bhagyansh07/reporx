@@ -18,6 +18,7 @@ from app.core.errors import ApiError
 from app.core.ratelimit import rate_limit
 from app.schemas.imports import (
     GithubImportIn,
+    ImportDiffOut,
     ImportFileOut,
     ImportOut,
     ImportTreeOut,
@@ -28,6 +29,7 @@ from app.services.imports import (
     build_tree,
     create_github_import,
     create_zip_import,
+    diff_imports,
     get_import,
     get_import_file,
     list_imports,
@@ -123,6 +125,25 @@ async def get_project_imports(
     _require_db(session)
     records = await list_imports(session, tenant_id=principal.tenant_id, project_id=project_id)
     return [ImportOut.model_validate(record) for record in records]
+
+
+@router.get("/projects/{project_id}/imports/diff", response_model=ImportDiffOut)
+async def diff_project_imports(
+    project_id: UUID,
+    session: DbSession,
+    principal: ViewerPrincipal,
+    base_id: UUID | None = None,
+    head_id: UUID | None = None,
+) -> ImportDiffOut:
+    _require_db(session)
+    result = await diff_imports(
+        session,
+        tenant_id=principal.tenant_id,
+        project_id=project_id,
+        base_id=base_id,
+        head_id=head_id,
+    )
+    return ImportDiffOut.model_validate(result)
 
 
 @router.get("/imports/{import_id}/tree", response_model=ImportTreeOut)
