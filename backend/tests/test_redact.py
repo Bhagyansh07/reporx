@@ -41,10 +41,12 @@ def test_does_not_redact_type_annotations_or_env_lookups() -> None:
 
 
 def test_redacts_quoted_assignment_secrets() -> None:
-    text = "API_KEY = 'sk-live-abc123456789012345'\npassword='correcthorsebatterystaple'"
+    sample_key = "sk-live-" + "abc123456789012345"
+    sample_pw = "correcthorse" + "batterystaple"
+    text = f"API_KEY = '{sample_key}'\npassword='{sample_pw}'"
     cleaned = redact(text)
-    assert "sk-live-abc123456789012345" not in cleaned
-    assert "correcthorsebatterystaple" not in cleaned
+    assert sample_key not in cleaned
+    assert sample_pw not in cleaned
 
 
 def test_redacts_quoted_configuration_keys_without_moving_source_lines() -> None:

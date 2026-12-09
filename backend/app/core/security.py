@@ -242,7 +242,11 @@ def _validate_claims(payload: dict[str, Any], *, settings: Settings, demo: bool)
         expected_aud = _supabase_audience(settings)
         if aud is not None:
             if isinstance(expected_aud, list):
-                ok = aud in expected_aud if isinstance(aud, str) else any(a in expected_aud for a in aud)
+                ok = (
+                    aud in expected_aud
+                    if isinstance(aud, str)
+                    else any(a in expected_aud for a in aud)
+                )
             else:
                 ok = aud == expected_aud if isinstance(aud, str) else expected_aud in aud
             if not ok and aud not in ("authenticated", "anon"):
