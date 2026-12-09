@@ -91,3 +91,11 @@ asserts the quarantine banner/advisory renders, the toast survives map open, the
 graph still renders, and the raw secret never appears in the DOM.
 
 Do not treat a skipped smoke as a pass: record the node/edge counts and result.
+
+## 10. Provider adapters
+
+No adapter test may call a real provider. Local models are tested against a
+loopback fake server (`backend/tests/test_llm_ollama.py` covers probe, prompt
+forwarding, token counts, and honest fallback when the endpoint is down). Cloud
+adapters stay covered by keyless tests that assert the router skips them rather
+than inventing a response.
