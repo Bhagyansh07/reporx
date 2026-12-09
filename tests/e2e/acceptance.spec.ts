@@ -112,6 +112,34 @@ test.describe('RepoRx Live Public Website & Docs Smoke', () => {
     await page.getByRole('button', { name: 'Step forward' }).click();
     await page.getByRole('button', { name: 'Stop walkthrough' }).click();
 
+    // Verify upgraded Security & Quality -> one-click scan & Repair Pack & Reports unlock
+    const navClick = async (name: string) => {
+      const toggle = page.getByRole('button', { name: 'Toggle workspace menu' });
+      if (await toggle.isVisible()) {
+        await toggle.click();
+        await page.getByLabel('Mobile workspace navigation').getByRole('button', { name }).click();
+      } else {
+        await page.getByLabel('Primary workspace navigation').getByRole('button', { name }).click();
+      }
+    };
+    await navClick('Security & Quality');
+    await expect(page.getByRole('heading', { name: 'Security & Quality' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Scanner Coverage' })).toBeVisible();
+    const [scanRes] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/security/scan') && r.request().method() === 'POST', {
+        timeout: 30_000,
+      }),
+      page.getByRole('button', { name: 'Run Security Scan' }).first().click(),
+    ]);
+    expect(scanRes.status()).toBe(202);
+
+    await navClick('AI Repair Pack');
+    await expect(page.getByRole('heading', { name: /Guided Fix Plans/ })).toBeVisible();
+
+    await navClick('Reports');
+    await expect(page.getByRole('heading', { name: /Engineering Report/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'HTML Report' })).toBeVisible();
+
     expect(failedApiCalls).toEqual([]);
     testInfo.annotations.push({
       type: 'perf',

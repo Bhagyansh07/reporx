@@ -109,6 +109,7 @@ interface WorkspaceState {
   sbom: SbomReport | null;
   analysisState: AnalysisWorkflowState | null;
   selectedNodeId: string | null;
+  selectedFindingId: string | null;
   selectedFilePath: string | null;
   selectedFileLine: number | null;
   selectedFileImportId: string | null;
@@ -154,6 +155,7 @@ interface WorkspaceActions {
   uploadZipArchive: (file: File) => Promise<boolean>;
   dismissAnalysis: () => void;
   setSelectedNodeId: (nodeId: string | null) => void;
+  setSelectedFindingId: (findingId: string | null) => void;
   openCodeFile: (path: string, line?: number | null, importId?: string | null) => void;
   readFileContent: (path: string, importId?: string | null) => Promise<ImportFileResponse>;
   askAiInsights: (question: string, providerMode?: string) => Promise<AIReviewResponse>;
@@ -168,6 +170,7 @@ interface WorkspaceActions {
   tamperAudit: (restore: boolean) => Promise<void>;
   loadFindings: () => Promise<void>;
   runScan: () => Promise<void>;
+  runSecurityInspection: () => Promise<void>;
   updateFindingStatus: (id: string, status: string, reason?: string) => Promise<void>;
   guidedFix: (
     id: string,
@@ -293,6 +296,7 @@ const initialState: WorkspaceState = {
   sbom: null,
   analysisState: null,
   selectedNodeId: null,
+  selectedFindingId: null,
   selectedFilePath: null,
   selectedFileLine: null,
   selectedFileImportId: null,
@@ -473,6 +477,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
                 importTree: [],
                 intelligence: null,
                 selectedNodeId: null,
+  selectedFindingId: null,
                 selectedFilePath: null,
                 selectedFileLine: null,
                 selectedFileImportId: null,
@@ -855,6 +860,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         intelligence: null,
         sbom: null,
         selectedNodeId: null,
+  selectedFindingId: null,
         selectedFilePath: null,
         selectedFileLine: null,
         selectedFileImportId: null,
@@ -975,6 +981,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             importTree: [],
             intelligence: null,
             selectedNodeId: null,
+  selectedFindingId: null,
           });
           return created;
         };
@@ -1475,6 +1482,74 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, [fail, patch, state.activeRunId, state.findings, state.token]);
 
+  const setSelectedFindingId = useCallback(
+    (selectedFindingId: string | null) => {
+      patch({ selectedFindingId });
+    },
+    [patch],
+  );
+
+  const runSecurityInspection = useCallback(async () => {
+    const token = state.token;
+    if (!token) return;
+    if (!state.activeProjectId) {
+      patch({ notice: { kind: 'err', text: 'Import or select a repository first.' } });
+      return;
+    }
+    if (!state.meta?.features.database) {
+      patch({ notice: { kind: 'info', text: 'Security scans require a configured database.' } });
+      return;
+    }
+    patch({ busy: 'scan' });
+    try {
+      let runId = state.activeRunId;
+      const createdRun = !runId;
+      if (!runId) {
+        const activeProj = state.projects.find((p) => p.id === state.activeProjectId);
+        const created = await api.createRun(token, {
+          project_id: state.activeProjectId,
+          brief: `Security & Quality scan for ${activeProj?.name ?? 'repository'}`,
+          template: null,
+          mode: 'inspection',
+        });
+        runId = created.run_id;
+      }
+      const scan = await api.scan(token, runId);
+      const [findings, runs] = await Promise.all([
+        api.findings(token, runId).catch(() => state.findings),
+        createdRun ? api.runs(token, state.activeProjectId).catch(() => state.runs) : Promise.resolve(state.runs),
+      ]);
+      if (createdRun) {
+        await loadRun(token, runId);
+      }
+      patch({
+        runs,
+        scan,
+        findings,
+        busy: null,
+        notice: {
+          kind: scan.blocked ? 'err' : 'ok',
+          text: scan.blocked
+            ? `Scan completed: ${scan.critical} critical, ${scan.high} high findings detected.`
+            : `Scan complete: ${scan.findings} finding(s) recorded.`,
+        },
+      });
+    } catch (error) {
+      fail(error);
+    }
+  }, [
+    fail,
+    loadRun,
+    patch,
+    state.activeProjectId,
+    state.activeRunId,
+    state.findings,
+    state.meta?.features.database,
+    state.projects,
+    state.runs,
+    state.token,
+  ]);
+
   const loadProviders = useCallback(async () => {
     const token = state.token;
     if (!token) return;
@@ -1739,6 +1814,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     uploadZipArchive,
     dismissAnalysis,
     setSelectedNodeId,
+    setSelectedFindingId,
     openCodeFile,
     readFileContent,
     askAiInsights,
@@ -1755,6 +1831,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     updateFindingStatus,
     guidedFix,
     runScan,
+    runSecurityInspection,
     loadProviders,
     loadApis,
     loadUsage,

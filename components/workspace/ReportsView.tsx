@@ -8,6 +8,7 @@ import {
   FolderGit2,
   Package,
   ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   api,
@@ -41,6 +42,7 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
     loadSbom,
     downloadBundle,
     openCodeFile,
+    runSecurityInspection,
     busy,
   } = useWorkspace();
 
@@ -187,8 +189,18 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
                 <span>Proof Bundle ZIP</span>
               </Button>
             </>
+          ) : activeProjectId ? (
+            <Button
+              size="sm"
+              variant="primary"
+              loading={busy === 'scan'}
+              onClick={() => void runSecurityInspection()}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Run Scan &amp; Unlock Exports</span>
+            </Button>
           ) : (
-            <Badge tone="muted">Start a build run to unlock run/SARIF exports</Badge>
+            <Badge tone="muted">Import a project to unlock exports</Badge>
           )}
         </div>
       </div>
@@ -395,10 +407,23 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
         <Panel
           title="Security Findings"
           actions={
-            <Button size="sm" variant="subtle" onClick={() => onNavigate('security')}>
-              <ShieldAlert className="h-3.5 w-3.5" />
-              <span>Security View</span>
-            </Button>
+            <div className="flex items-center gap-2">
+              {findings.length === 0 && activeProjectId && (
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  loading={busy === 'scan'}
+                  onClick={() => void runSecurityInspection()}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>Run Scan</span>
+                </Button>
+              )}
+              <Button size="sm" variant="subtle" onClick={() => onNavigate('security')}>
+                <ShieldAlert className="h-3.5 w-3.5" />
+                <span>Security View</span>
+              </Button>
+            </div>
           }
         >
           {findings.length === 0 ? (
@@ -438,7 +463,9 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
 
         <Panel title="Run History">
           {runs.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">No build runs recorded yet.</p>
+            <p className="text-xs text-[var(--text-muted)]">
+              No inspection runs recorded yet. Running a security scan creates one automatically.
+            </p>
           ) : (
             <div className="space-y-2">
               {runs.slice(0, 10).map((r) => (

@@ -470,7 +470,12 @@ async def create_run(
         event_type="run",
         payload={"status": "queued", "node_count": len(NODE_KEYS)},
     )
-    if get_settings().worker_inline:
+    if mode == "inspection":
+        now = _utcnow()
+        run.status = "passed"
+        run.started_at = run.started_at or now
+        run.finished_at = now
+    elif get_settings().worker_inline:
         await execute_run(session, run=run)
     return run
 

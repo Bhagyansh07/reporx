@@ -12,6 +12,7 @@ import {
   FolderOpen,
   Network,
   Search,
+  ShieldAlert,
 } from 'lucide-react';
 import type { ImportTreeEntry, ViewKey } from '../../lib/types';
 import { useWorkspace } from '../../lib/workspace';
@@ -233,6 +234,12 @@ export function CodeExplorerView({ onNavigate }: { onNavigate: (view: ViewKey) =
     );
   }, [activePath, intelligence]);
 
+  const fileFindings = useMemo(() => {
+    if (!activePath) return [];
+    const norm = activePath.replace(/\\/g, '/');
+    return findings.filter((f) => f.file?.replace(/\\/g, '/') === norm);
+  }, [activePath, findings]);
+
   const matchingGraphNode = useMemo(() => {
     if (!activePath || !intelligence) return null;
     const norm = activePath.replace(/\\/g, '/');
@@ -277,6 +284,12 @@ export function CodeExplorerView({ onNavigate }: { onNavigate: (view: ViewKey) =
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {fileFindings.length > 0 && (
+            <Button size="sm" variant="subtle" onClick={() => onNavigate('security')}>
+              <ShieldAlert className="h-3.5 w-3.5 text-[var(--bad)]" />
+              <span>{fileFindings.length} security issue{fileFindings.length === 1 ? '' : 's'}</span>
+            </Button>
+          )}
           {matchingGraphNode && (
             <Button
               size="sm"
