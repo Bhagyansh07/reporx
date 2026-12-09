@@ -878,8 +878,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             stages: stages.map((st) => ({ ...st, status: 'done' })),
           },
           notice: {
-            kind: 'ok',
-            text: `Indexed ${intel?.files ?? imported.file_count} files and ${(intel?.graph?.nodes ?? []).length} architecture nodes.`,
+            kind: imported.status === 'quarantined' ? 'info' : 'ok',
+            text: `Indexed ${intel?.files ?? imported.file_count} files and ${(intel?.graph?.nodes ?? []).length} architecture nodes.${imported.status === 'quarantined' ? ' Safety scan quarantined the import; review redacted findings before trusting outputs.' : ''}`,
           },
         });
         return true;
