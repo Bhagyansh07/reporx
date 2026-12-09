@@ -134,6 +134,38 @@ def test_jwt_tenant_claim_must_match_membership() -> None:
 
 
 @pytest.mark.skipif(not TEST_DB, reason="needs REPORX_TEST_DATABASE_URL")
+def test_first_request_with_persisted_token_bootstraps_under_rls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A saved token hitting /auth/me first must bootstrap the profile under RLS.
+
+    Regression: the profile lookup ran before the per-request user context was
+    set, so the row was invisible under row-level security and the fallback
+    INSERT failed `profile_scope` -- a 500 on reload (or any second tab) that
+    only appeared once the API ran as a non-bypass database role.
+    """
+    monkeypatch.setenv("DATABASE_APP_ROLE", "reporx_app")
+    user_id = uuid.uuid4()
+    tenant_ids: list[uuid.UUID] = []
+    try:
+        with _make_client(database_url=TEST_DB) as client:
+            # No prior /auth/demo-token call: this is the reload path.
+            me = client.get("/api/auth/me", headers=_auth(user_id, "reload@example.test"))
+            assert me.status_code == 200, me.text
+            assert me.json()["role"] == "owner"
+            tenant_ids.append(uuid.UUID(me.json()["tenant_id"]))
+
+            # The same context can then read its own tenant.
+            tenant = client.get(
+                "/api/tenants/current",
+                headers=_auth(user_id, "reload@example.test"),
+            )
+            assert tenant.status_code == 200, tenant.text
+    finally:
+        _cleanup(tenant_ids=tenant_ids, user_ids=[user_id])
+
+
+@pytest.mark.skipif(not TEST_DB, reason="needs REPORX_TEST_DATABASE_URL")
 def test_cross_tenant_read_is_blocked_by_rls() -> None:
     owner_a = uuid.uuid4()
     owner_b = uuid.uuid4()

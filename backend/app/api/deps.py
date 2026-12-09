@@ -138,6 +138,17 @@ async def get_current_principal(
         return principal
 
     # Resolve/ensure profile + membership (source of truth).
+    #
+    # RLS policies on `profiles` and `memberships` read the user context, so it
+    # must be set before the bootstrap query. Without this, the profile lookup
+    # returns no row under RLS and the fallback INSERT fails the
+    # `profile_scope` check -- which surfaced as a 500 on the second request
+    # with an otherwise valid token (e.g. a page reload).
+    await set_rls_context(
+        session,
+        tenant_id=requested_tenant_id,
+        user_id=user_id,
+    )
     display_name = claims.get("name")
     user_meta = claims.get("user_metadata")
     if not display_name and isinstance(user_meta, dict):
