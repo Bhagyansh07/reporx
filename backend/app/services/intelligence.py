@@ -47,7 +47,7 @@ MODEL_PATTERNS = [
     re.compile(r"model\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{"),
 ]
 IMPORT_RE = re.compile(
-    r"^\s*(?:from\s+([A-Za-z0-9_\.]+)\s+import|import\s+([A-Za-z0-9_\.]+))", re.MULTILINE
+    r"^[ \t]*(?:from\s+([A-Za-z0-9_\.]+)\s+import|import\s+([A-Za-z0-9_\.]+))", re.MULTILINE
 )
 
 
@@ -196,7 +196,7 @@ JS_IMPORT_RE = re.compile(
     r"from\s+['\"]([^'\"]+)['\"]|require\((['\"])([^'\"]+)['\"]\)|import\s*\(\s*['\"]([^'\"]+)['\"]\s*\)"
 )
 JS_SYMBOL_RE = re.compile(
-    r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\s+([A-Za-z_][A-Za-z0-9_]*)|class\s+([A-Za-z_][A-Za-z0-9_]*)|const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)\s*=>|(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s+)?function\b)",
+    r"^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\s+([A-Za-z_][A-Za-z0-9_]*)|class\s+([A-Za-z_][A-Za-z0-9_]*)|const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)\s*=>|(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s+)?function\b)",
     re.MULTILINE,
 )
 # JSX element opening tags, e.g. `<SystemMapView ...>` or `<Row/>`. Captured

@@ -85,6 +85,9 @@ const Row = () => <Card title="x" />;
     assert by_name["Card"]["kind"] == "component"
     assert by_name["Row"]["kind"] == "component"
     assert by_name["Card"]["evidence"] == "js-jsx-component"
+    # Line numbers point at the declaration, not the preceding blank line.
+    assert by_name["Card"]["line"] == 3
+    assert by_name["Row"]["line"] == 7
     assert any(i["to"] == "./Button" for i in imports)
 
     # JSX composition is attributed to the enclosing component, not the file.

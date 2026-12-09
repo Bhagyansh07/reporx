@@ -41,3 +41,7 @@ Thumbs.db
 *.sqlite
 *.db
 pgdata/
+
+# Local dev helpers
+backend/_tmp_run*.py
+

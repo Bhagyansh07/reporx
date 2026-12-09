@@ -94,6 +94,20 @@ def test_intelligence_sbom_ai_review_and_reports():
         assert rb["project_id"] == pid
         assert "answer" in rb
 
+        # Retrieval must cite the imported file/line even in template mode.
+        cited = client.post(
+            f"/api/projects/{pid}/ai-review",
+            headers=headers,
+            json={"question": "Where is the health endpoint defined?", "provider_mode": "template"},
+        )
+        assert cited.status_code == 200, cited.text
+        cb = cited.json()
+        assert cb["retrieval"]["mode"] == "lexical-bm25"
+        assert cb["retrieval"]["chunks_used"] >= 1
+        assert any(c["file"] == "main.py" for c in cb["citations"])
+        assert all(c["line"] >= 1 for c in cb["citations"])
+        assert "main.py:" in cb["answer"]
+
         # create run and scan
         run = client.post(
             "/api/runs",
