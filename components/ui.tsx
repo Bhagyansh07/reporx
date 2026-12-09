@@ -113,7 +113,7 @@ export function CopyButton({
       className={`inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface-secondary)] font-mono font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] ${
         size === 'xs' ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-xs'
       }`}
-      title={copied ? 'Copied' : `Copy ${label.toLowerCase()}`}
+      title={copied ? 'Copied' : label === 'Copy' || !label ? 'Copy to clipboard' : `Copy ${label.toLowerCase()}`}
     >
       {copied ? (
         <Check className="h-3.5 w-3.5 text-[var(--good)]" strokeWidth={2} />

@@ -94,7 +94,7 @@ export function ReportsView({ onNavigate }: { onNavigate: (view: ViewKey) => voi
               Reports
             </p>
           </div>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
+          <h1 className="atlas-panel-title mt-1.5 break-words text-[clamp(23px,3.2vw,38px)] font-semibold leading-tight text-[var(--text-primary)]">
             {activeProject?.name} — Engineering Report
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">

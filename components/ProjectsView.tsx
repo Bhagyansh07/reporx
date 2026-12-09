@@ -5,6 +5,8 @@ import {
   ArrowRight,
   CheckCircle2,
   FileArchive,
+  FileCode2,
+  ScanLine,
   FolderGit2,
   GitBranch,
   GitFork,
@@ -21,6 +23,7 @@ import { AnalysisProgressView } from './workspace/AnalysisProgressView';
 export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKey) => void }) {
   const {
     mode,
+    status,
     projects,
     activeProjectId,
     activeProject,
@@ -50,7 +53,7 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
   const autoOpenedRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!analysisState?.active || !analysisState.completed || analysisState.error) return;
+    if (!analysisState?.active || !analysisState.completed || analysisState.error || analysisState.quarantined) return;
     const nodeCount = intelligence?.graph?.nodes?.length ?? 0;
     if (nodeCount <= 0) return;
     const key = `${analysisState.sourceLabel}:${nodeCount}:${analysisState.fileCount}`;
@@ -143,34 +146,32 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
 
   return (
     <div className="mx-auto max-w-[1320px] space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <section className="atlas-intake-cover" aria-labelledby="intake-title">
         <div>
-          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--accent)]">
-            Home / Import
-          </p>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)] sm:text-3xl">
-            Import a repository to map its architecture.
-          </h1>
-          <p className="mt-1.5 max-w-2xl text-[13.5px] text-[var(--text-secondary)]">
-            Connect a public GitHub repository or upload a project ZIP archive. RepoRx extracts static AST symbols, resolves imports, and builds your System Map.
-          </p>
+          <span className="atlas-kicker">Repository intake</span>
+          <h1 id="intake-title">Import a repository.</h1>
+          <p>Start with a public GitHub URL or a ZIP archive. RepoRx indexes the source and maps its architecture.</p>
+          {intelligence?.graph?.nodes?.length ? (
+            <Button variant="primary" onClick={() => onNavigate('architecture')}>
+              <Network className="h-4 w-4" />
+              <span>Open System Map</span>
+              <ArrowRight className="h-4 w-4" />
+            </Button>
+          ) : null}
         </div>
-
-        {intelligence?.graph?.nodes?.length ? (
-          <Button variant="primary" onClick={() => onNavigate('architecture')}>
-            <Network className="h-4 w-4" />
-            <span>Open System Map</span>
-            <ArrowRight className="h-4 w-4" />
-          </Button>
-        ) : null}
-      </div>
+        <ul className="atlas-intake-key" aria-label="What happens after import">
+          <li><FileCode2 size={15} /> Index source files</li>
+          <li><ScanLine size={15} /> Record safety findings</li>
+          <li><Network size={15} /> Map relationships</li>
+        </ul>
+      </section>
 
       {/* Primary Import Grid */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {/* Import from GitHub */}
         <form
           onSubmit={(e) => void handleGithubSubmit(e)}
-          className="flex flex-col justify-between rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-6"
+          className="atlas-import-card flex flex-col justify-between border border-[var(--border-strong)] bg-[var(--surface-main)]"
         >
           <div>
             <div className="flex items-center justify-between">
@@ -187,7 +188,7 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
                   </p>
                 </div>
               </div>
-              <Badge tone="info">GitHub</Badge>
+
             </div>
 
             <div className="mt-5 space-y-3.5">
@@ -232,11 +233,11 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
             </div>
           </div>
 
-          <div className="mt-6 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+          <div className="atlas-import-actions mt-6 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
             <span className="text-xs text-[var(--text-muted)]">
               {mode === 'db' ? 'Auto-creates project if none selected' : 'Requires configured backend DB'}
             </span>
-            <Button type="submit" variant="primary" disabled={!githubUrl.trim()} loading={busy === 'import:github'}>
+            <Button type="submit" variant="primary" disabled={status === 'loading' || !githubUrl.trim()} loading={busy === 'import:github'}>
               <span>Import &amp; Analyze</span>
               <ArrowRight className="h-4 w-4" />
             </Button>
@@ -244,7 +245,7 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
         </form>
 
         {/* Upload a ZIP */}
-        <div className="flex flex-col justify-between rounded-[10px] border border-[var(--border)] bg-[var(--surface-main)] p-6">
+        <div className="atlas-import-card flex flex-col justify-between border border-[var(--border-strong)] bg-[var(--surface-main)]">
           <div>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -260,7 +261,7 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
                   </p>
                 </div>
               </div>
-              <Badge tone="neutral">Archive</Badge>
+
             </div>
 
             <div
@@ -293,7 +294,7 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
                 <div className="mt-2 space-y-1">
                   <div className="flex items-center justify-center gap-1.5 font-mono text-xs font-semibold text-[var(--text-primary)]">
                     <CheckCircle2 className="h-3.5 w-3.5 text-[var(--good)]" />
-                    <span>{pickedFile.name}</span>
+                    <span className="min-w-0 break-all">{pickedFile.name}</span>
                   </div>
                   <p className="font-mono text-[11px] text-[var(--text-muted)]">
                     {formatBytes(pickedFile.size)} · Ready to upload
@@ -323,13 +324,13 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
             {zipErr && <p className="inline-error mt-3">{zipErr}</p>}
           </div>
 
-          <div className="mt-6 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+          <div className="atlas-import-actions mt-6 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
             <span className="text-xs text-[var(--text-muted)]">
               Python, TypeScript, JavaScript, Prisma
             </span>
             <Button
               variant="primary"
-              disabled={!pickedFile}
+              disabled={status === 'loading' || !pickedFile}
               loading={busy === 'import:zip'}
               onClick={() => void handleZipSubmit()}
             >
@@ -367,7 +368,8 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
               className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-page)] px-5 py-3"
             >
               <input
-                className="input flex-1 min-w-[200px]"
+                className="input flex-1 min-w-[150px]"
+                aria-label="Project name"
                 value={newProjectName}
                 onChange={(e) => setNewProjectName(e.target.value)}
                 placeholder="Project name (e.g. payments-api)"
@@ -396,22 +398,21 @@ export default function ProjectsView({ onNavigate }: { onNavigate: (view: ViewKe
                   return (
                     <div
                       key={proj.id}
-                      onClick={() => void selectProject(proj.id)}
-                      className={`flex cursor-pointer items-center justify-between gap-3 rounded-[6px] px-3 py-2.5 transition ${
+                      className={`flex items-center justify-between gap-3 rounded-[6px] px-3 py-2.5 transition ${
                         isActive ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--surface-elevated)]'
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                      <button type="button" onClick={() => void selectProject(proj.id)} className="min-w-0 text-left" aria-pressed={isActive}>
+                        <span className="flex min-w-0 items-center gap-2">
                           <span className="truncate text-sm font-medium text-[var(--text-primary)]">
                             {proj.name}
                           </span>
                           {isActive && <Badge tone="accent">active</Badge>}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                        </span>
+                        <span className="mt-0.5 block font-mono text-[11px] text-[var(--text-muted)]">
                           Created {formatDate(proj.created_at)}
-                        </div>
-                      </div>
+                        </span>
+                      </button>
                       <div className="flex items-center gap-2">
                         <Button
                           size="sm"

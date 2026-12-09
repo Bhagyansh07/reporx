@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import { Highlight, themes } from 'prism-react-renderer';
 import { CopyButton } from './ui';
 
@@ -39,24 +40,34 @@ export function CodeViewer({
   showHeader?: boolean;
 }) {
   const lang = language ?? inferLanguageFromPath(path);
+  const viewport = useRef<HTMLDivElement>(null);
+  const target = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const scroll = viewport.current;
+    const line = target.current;
+    if (!scroll || !line) return;
+    const lineTop = line.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
+    scroll.scrollTop = Math.max(0, lineTop - scroll.clientHeight / 3);
+  }, [code, highlightLine, path, startLine]);
 
   return (
-    <div className="overflow-hidden rounded-[10px] border border-[var(--border-subtle)] bg-[#0b111d]">
+    <div className="atlas-code-viewer flex min-h-0 flex-col overflow-hidden">
       {showHeader && (
         <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-white/[0.03] px-3.5 py-2">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-[var(--accent-mint)]/80" aria-hidden="true" />
+            <span className="h-2 w-2 bg-[var(--accent)]" aria-hidden="true" />
             <span className="mono truncate text-xs text-slate-300">
               {path || 'source.ts'}
             </span>
-            <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-400">
+            <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-400">
               {lang}
             </span>
           </div>
-          <CopyButton value={code} label="Copy" size="xs" />
+          <div className="shrink-0"><CopyButton value={code} label="Copy" size="xs" /></div>
         </div>
       )}
-      <div className="overflow-auto" style={{ maxHeight }}>
+      <div className="relative min-h-0 overflow-auto" ref={viewport} tabIndex={0} role="region" aria-label={path ? `Source file ${path}` : "Source code"} style={{ maxHeight }}>
         <Highlight theme={themes.nightOwl} code={code.trimEnd()} language={lang}>
           {({ className, style, tokens, getLineProps, getTokenProps }) => (
             <pre
@@ -71,13 +82,16 @@ export function CodeViewer({
                   <div
                     key={lineNumber}
                     {...lineProps}
+                    ref={isTarget ? target : undefined}
+                    data-source-line={lineNumber}
+                    aria-current={isTarget ? "location" : undefined}
                     className={`flex px-3 ${
                       isTarget
-                        ? 'border-l-2 border-[var(--accent-mint)] bg-[rgba(117,230,193,0.12)]'
+                        ? 'atlas-code-line-active'
                         : 'hover:bg-white/[0.025]'
                     }`}
                   >
-                    <span className="mr-4 inline-block w-9 shrink-0 select-none text-right text-[11px] text-slate-500">
+                    <span className="atlas-code-number mr-4 inline-block w-9 shrink-0 select-none text-right text-[11px]">
                       {lineNumber}
                     </span>
                     <span className="min-w-0 whitespace-pre">

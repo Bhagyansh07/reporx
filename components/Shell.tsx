@@ -26,6 +26,7 @@ import {
   PanelLeftOpen,
   Plug,
   RefreshCw,
+  Search,
   ShieldAlert,
   SlidersHorizontal,
   Wrench,
@@ -204,6 +205,7 @@ export default function Shell({
     activeProject,
     activeProjectId,
     selectProject,
+    imports,
     importTree,
     intelligence,
     selectedFilePath,
@@ -237,20 +239,24 @@ export default function Shell({
   if (mode === 'auth') return <AuthGate />;
 
   const demo = Boolean(user?.demo || meta?.demo_mode);
+  const currentView = [...PRIMARY_NAV, ...SECONDARY_NAV].find((item) => item.key === view);
+  const currentImport = imports.find((item) => item.id === intelligence?.import_id) ?? imports[0];
   const isSecondaryActive = SECONDARY_NAV.some((item) => item.key === view);
 
   return (
     <div
       data-surface="workspace"
-      className="flex min-h-screen flex-col bg-[var(--bg-page)] text-[var(--text-primary)]"
+      className="atlas-workspace-shell flex flex-col bg-[var(--bg-page)] text-[var(--text-primary)]"
     >
       {/* Top Application Bar */}
-      <header className="sticky top-0 z-40 flex h-14 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-main)] px-3.5 sm:px-5">
+      <header className="atlas-workspace-top sticky top-0 z-40 flex h-14 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-main)] px-3.5 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label="Toggle workspace menu"
+            aria-expanded={mobileMenuOpen}
+            aria-controls={mobileMenuOpen ? "atlas-mobile-workspace-nav" : undefined}
             className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-primary)] lg:hidden"
           >
             {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
@@ -273,7 +279,7 @@ export default function Shell({
             >
               {projects.length === 0 && <option value="">No projects</option>}
               {projects.map((proj) => (
-                <option key={proj.id} value={proj.id} className="bg-[#171B15]">
+                <option key={proj.id} value={proj.id} className="bg-[var(--surface-main)]">
                   {proj.name}
                 </option>
               ))}
@@ -291,6 +297,10 @@ export default function Shell({
               </Badge>
             )}
           </div>
+          <span aria-hidden="true" className="hidden text-[var(--text-muted)] xl:inline">/</span>
+          <span className="atlas-workspace-crumb hidden font-mono text-[11px] text-[var(--text-secondary)] xl:inline">
+            {currentView?.label ?? 'Workspace'}
+          </span>
         </div>
 
         {/* Command Palette Trigger */}
@@ -301,7 +311,7 @@ export default function Shell({
         >
           <span className="flex items-center gap-2 truncate">
             <Command className="h-3.5 w-3.5" />
-            <span>Jump to view, node, or file...</span>
+            <span>Search views, nodes, and files</span>
           </span>
           <kbd className="rounded border border-[var(--border)] bg-[var(--surface-main)] px-1.5 py-0.5 font-mono text-[10px]">
             ⌘K
@@ -310,6 +320,14 @@ export default function Shell({
 
         {/* Right Controls */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="btn btn-ghost h-10 w-10 p-0 md:hidden"
+            onClick={() => setPaletteOpen(true)}
+            aria-label="Search workspace"
+          >
+            <Search size={17} />
+          </button>
           {importTree.length > 0 && view !== 'code_explorer' && (
             <button
               type="button"
@@ -394,14 +412,15 @@ export default function Shell({
       <div className="relative flex flex-1 min-h-0">
         {/* Left Navigation Rail */}
         <aside
-          className={`hidden shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-main)] transition-all duration-150 lg:flex ${
-            railCollapsed ? 'w-[60px]' : 'w-[224px]'
+          aria-label="Workspace sidebar"
+          className={`atlas-workspace-rail hidden shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-main)] transition-all duration-150 lg:flex ${
+            railCollapsed ? 'w-[60px]' : 'w-[206px]'
           }`}
         >
           <div className="flex items-center justify-between px-3 pt-3 pb-1">
             {!railCollapsed && (
               <span className="px-2 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)]">
-                Platform
+                Code Atlas
               </span>
             )}
             <button
@@ -456,6 +475,7 @@ export default function Shell({
               <button
                 type="button"
                 onClick={() => setSecondaryOpen((prev) => !prev)}
+                aria-expanded={secondaryOpen || isSecondaryActive}
                 className="flex w-full items-center justify-between rounded-[5px] px-2 py-1 text-left font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
               >
                 <span>Operations</span>
@@ -495,7 +515,7 @@ export default function Shell({
           </div>
 
           {!railCollapsed && (
-            <div className="mt-auto border-t border-[var(--border)] p-3">
+            <div className="atlas-project-meta mt-auto border-t border-[var(--border)] p-3">
               <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-page)] p-3">
                 <div className="flex items-center justify-between text-xs font-medium text-[var(--text-primary)]">
                   <span className="truncate">
@@ -508,6 +528,16 @@ export default function Shell({
                     ? `${intelligence.files} files · ${intelligence.graph?.nodes?.length ?? 0} nodes`
                     : 'Awaiting repository import'}
                 </div>
+                {currentImport && (
+                  <div className="mt-2 border-t border-[var(--border)] pt-2 font-mono text-[10px] text-[var(--text-muted)]">
+                    <div className="truncate" title={currentImport.source ?? currentImport.kind}>
+                      {currentImport.source ?? currentImport.kind}
+                    </div>
+                    <div className={currentImport.status === 'quarantined' ? 'text-[var(--warn)]' : undefined}>
+                      {currentImport.status} · {currentImport.id.slice(0, 8)}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -519,13 +549,25 @@ export default function Shell({
             className="fixed inset-0 top-14 z-40 bg-black/60 backdrop-blur-sm lg:hidden"
             onClick={() => setMobileMenuOpen(false)}
           >
-            <div
+            <nav
+              id="atlas-mobile-workspace-nav"
+              aria-label="Mobile workspace navigation"
               className="h-full w-72 overflow-y-auto border-r border-[var(--border)] bg-[var(--surface-main)] p-4"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mb-2 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                Platform
+                {activeProject?.name ?? 'Code Atlas'}
               </div>
+              <label className="field-label mb-1 block" htmlFor="atlas-mobile-project">Active project</label>
+              <select
+                id="atlas-mobile-project"
+                value={activeProjectId ?? ''}
+                onChange={(event) => { if (event.target.value) void selectProject(event.target.value); }}
+                className="input mb-3"
+              >
+                {!projects.length && <option value="">No projects</option>}
+                {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+              </select>
               <div className="space-y-0.5">
                 {PRIMARY_NAV.map((item) => {
                   const Icon = item.icon;
@@ -534,6 +576,7 @@ export default function Shell({
                     <button
                       key={item.key}
                       type="button"
+                      aria-current={active ? "page" : undefined}
                       onClick={() => {
                         onNavigate(item.key);
                         setMobileMenuOpen(false);
@@ -578,13 +621,13 @@ export default function Shell({
                   );
                 })}
               </div>
-            </div>
+            </nav>
           </div>
         )}
 
         {/* Collapsible Project File Sidebar */}
         {explorerOpen && importTree.length > 0 && view !== 'code_explorer' && (
-          <aside className="hidden w-[248px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)] xl:flex">
+          <aside aria-label="Imported file tree" className="hidden w-[248px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)] xl:flex">
             <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-2.5">
               <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 Imported Tree
@@ -616,8 +659,8 @@ export default function Shell({
 
         {/* Main Workspace */}
         <main
-          className={`min-w-0 flex-1 overflow-y-auto ${
-            view === 'architecture' ? 'p-0' : 'px-4 py-6 sm:px-7 sm:py-7'
+          className={`atlas-workspace-main min-w-0 flex-1 overflow-y-auto ${
+            view === 'architecture' ? 'overflow-hidden p-0' : 'px-4 py-6 sm:px-7 sm:py-7'
           }`}
         >
           {children}
@@ -628,7 +671,7 @@ export default function Shell({
       {notice && (
         <div
           role="alert"
-          className="fixed bottom-4 right-4 z-50 flex max-w-md items-center gap-3 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-overlay)] px-4 py-3 text-xs text-[var(--text-primary)] shadow-[var(--shadow-overlay)]"
+          className="fixed bottom-4 right-4 z-50 flex max-w-[calc(100%-32px)] sm:max-w-md items-center gap-3 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-overlay)] px-4 py-3 text-xs text-[var(--text-primary)] shadow-[var(--shadow-overlay)]"
         >
           <StatusDot tone={notice.kind === 'ok' ? 'good' : notice.kind === 'err' ? 'bad' : 'warn'} />
           <span className="flex-1 leading-relaxed">{notice.text}</span>

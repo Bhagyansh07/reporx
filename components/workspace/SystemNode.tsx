@@ -28,11 +28,13 @@ export function SystemNode({ data, selected }: NodeProps<Node<SystemNodePayload>
 
   return (
     <div
-      className={`group relative w-[216px] rounded-[8px] border px-3 py-2.5 text-left transition-all duration-150 ${
+      data-focused={selected || data.highlighted}
+      className={`atlas-map-node group relative w-[216px] border px-3 py-2.5 text-left transition-[opacity,border-color] duration-150 ${
         selected || data.highlighted
-          ? 'border-[var(--accent)] bg-[var(--surface-elevated)] shadow-[0_0_0_1px_var(--accent),0_10px_24px_rgba(0,0,0,0.45)]'
-          : 'border-[var(--border-strong)] bg-[var(--surface-main)] shadow-[0_4px_14px_rgba(0,0,0,0.28)] hover:border-[var(--text-muted)]'
+          ? 'border-[var(--accent)] bg-[var(--surface-elevated)]'
+          : 'border-[var(--workspace-rule)] bg-[var(--surface-main)] hover:border-[var(--text-muted)]'
       } ${data.dimmed ? 'opacity-30' : 'opacity-100'}`}
+      style={{ borderLeftColor: selected || data.highlighted ? undefined : meta.color }}
     >
       <Handle
         type="target"
@@ -46,7 +48,7 @@ export function SystemNode({ data, selected }: NodeProps<Node<SystemNodePayload>
             className="h-2 w-2 rounded-full"
             style={{ backgroundColor: meta.color }}
           />
-          <span>{data.isCluster ? `${meta.label} group` : data.raw.kind}</span>
+          <span>{data.isCluster ? 'layer group' : data.raw.kind}</span>
         </span>
 
         <div className="flex items-center gap-1">
@@ -63,7 +65,7 @@ export function SystemNode({ data, selected }: NodeProps<Node<SystemNodePayload>
         </div>
       </div>
 
-      <div className="mt-1.5 truncate font-mono text-[12px] font-semibold text-[var(--text-primary)]">
+      <div title={data.raw.label} className="mt-1.5 truncate font-mono text-[12px] font-semibold text-[var(--text-primary)]">
         {data.raw.label}
       </div>
 
