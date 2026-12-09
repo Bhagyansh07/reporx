@@ -1,17 +1,19 @@
 import type { Metadata } from 'next';
-import { Geist, Geist_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 
-const sans = Geist({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+// Self-hosted so `next build` never depends on fonts.googleapis.com (CI was
+// failing on transient Google Fonts outages). One variable file per family.
+const sans = localFont({
+  src: './fonts/Geist-Variable-latin.woff2',
+  weight: '100 900',
   variable: '--font-sans',
   display: 'swap',
 });
 
-const mono = Geist_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
+const mono = localFont({
+  src: './fonts/GeistMono-Variable-latin.woff2',
+  weight: '100 900',
   variable: '--font-mono',
   display: 'swap',
 });
