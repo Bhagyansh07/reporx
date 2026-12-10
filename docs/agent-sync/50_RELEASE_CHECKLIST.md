@@ -1,4 +1,4 @@
-﻿# 50_RELEASE_CHECKLIST — RepoRx (OpenCode-owned)
+# 50_RELEASE_CHECKLIST — RepoRx (OpenCode-owned)
 
 LAST UPDATED IST: 2026-12-09 (bootstrap)
 
@@ -26,3 +26,13 @@ Legend: [PASS] [FAIL] [PARTIAL] [BLOCKED] [PENDING]
 ## Evidence notes
 - Access check: GitHub authenticated (`Bhagyansh07`); Cloudflare/Supabase/OCI creds+CLIs missing; Docker daemon not running.
 - Existing local evidence (prior): tsc/build passed; targeted pytest passed; DB-backed pytest previously 132 passed but latest numeric summary capture unclean (exit 0 observed).
+
+## LIVE VERIFICATION - 2026-12-10 (OpenCode)
+- [PASS] Public frontend https://reporx.pages.dev/ returns 200.
+- [PASS] https://reporx.pages.dev/api/health returns 200: status=ok, env=production, demo_mode=false, database=ok, version=0.15.1.
+- [PASS] Edge auth gate: /api/projects -> 401 without JWT; /api/admin -> 404; POST /api/auth/demo-token -> 404.
+- [PASS] /app/ returns 200 on the public URL.
+- [PASS] /api/meta/config reports Supabase auth, Ollama live (qwen2.5-coder:1.5b-instruct), RLS/storage=supabase, origin_lock enabled.
+- HONEST: full signup -> import -> map -> AI -> scan -> report E2E and phone E2E were not re-run in this session; they remain the next verification gate.
+- HONEST: the live API origin is the owner's machine (hybrid mode); laptop-off availability still requires a hosted origin.
+- README/LICENSE/SECURITY.md professionalized; repo metadata + live link added.
