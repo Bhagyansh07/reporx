@@ -25,13 +25,13 @@ class JsonFormatter(logging.Formatter):
             "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
             "level": record.levelname,
             "logger": record.name,
-            "request_id": request_id_var.get(),
+            "request_id": redact(request_id_var.get()),
             "msg": redact(record.getMessage()),
         }
         for key in ("event", "run_id", "node_key", "tenant_id", "status", "duration_ms"):
             value = getattr(record, key, None)
             if value is not None:
-                payload[key] = value
+                payload[key] = redact(value) if isinstance(value, str) else value
         if record.exc_info:
             payload["exc"] = redact(self.formatException(record.exc_info))
         return json.dumps(payload, ensure_ascii=True)
