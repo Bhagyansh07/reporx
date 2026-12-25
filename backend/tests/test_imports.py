@@ -685,6 +685,15 @@ async def _async_val(val):
         "LPT1",
         "lpt9.log",
         "src/NUL",
+        # ISO/IEC 8859-1 superscript digits are reserved Windows device names;
+        # https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+        "COM\u00b9",
+        "COM\u00b2",
+        "COM\u00b3",
+        "LPT\u00b9",
+        "LPT\u00b2",
+        "LPT\u00b3",
+        "src/com\u00b9.txt",
     ],
 )
 def test_normalize_entry_rejects_reserved_windows_device_names(name: str) -> None:
@@ -694,7 +703,7 @@ def test_normalize_entry_rejects_reserved_windows_device_names(name: str) -> Non
 
 @pytest.mark.parametrize(
     "name",
-    ["com10", "lpt10", "console.txt", "com¹²³", "normal/src/file.py"],
+    ["com10", "lpt10", "console.txt", "com\u2074", "normal/src/file.py"],
 )
 def test_normalize_entry_accepts_non_device_names(name: str) -> None:
     assert imports_service._normalize_entry(name) is not None
