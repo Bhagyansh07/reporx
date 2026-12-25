@@ -16,6 +16,7 @@ store for Upstash behind the same interface.
 from __future__ import annotations
 
 import hashlib
+import math
 import threading
 import time
 from collections import deque
@@ -67,9 +68,10 @@ class SlidingWindowLimiter:
         """
         if limit <= 0:
             return True, 0
-        moment = time.monotonic() if now is None else now
         bucket_key = (scope, key)
         with self._lock:
+            # Sample under the lock so concurrent callers append in timestamp order.
+            moment = time.monotonic() if now is None else now
             self._checks += 1
             if self._checks % self.SWEEP_EVERY == 0:
                 self._sweep(moment)
@@ -78,7 +80,7 @@ class SlidingWindowLimiter:
             while bucket and bucket[0] <= cutoff:
                 bucket.popleft()
             if len(bucket) >= limit:
-                retry = max(1, int(bucket[0] + window_seconds - moment) + 1)
+                retry = max(1, math.ceil(bucket[0] + window_seconds - moment))
                 return False, retry
             bucket.append(moment)
             return True, 0

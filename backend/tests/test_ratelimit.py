@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import uuid
+from types import SimpleNamespace
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core import ratelimit
 from app.core.config import clear_settings_cache
 from app.core.ratelimit import SlidingWindowLimiter, reset_rate_limits
 from app.core.security import mint_demo_token
@@ -36,6 +38,25 @@ def test_sliding_window_limiter_allows_then_blocks() -> None:
     allowed, _ = limiter.check("unit", "tenant", limit=3, window_seconds=60, now=now + 61)
     assert allowed is True
     assert limiter.bucket_count() == 1
+
+
+def test_retry_after_rounds_up_only_when_needed() -> None:
+    limiter = SlidingWindowLimiter()
+    assert limiter.check("unit", "tenant", limit=1, window_seconds=60, now=1000) == (True, 0)
+    assert limiter.check("unit", "tenant", limit=1, window_seconds=60, now=1030) == (False, 30)
+    assert limiter.check("unit", "tenant", limit=1, window_seconds=60, now=1059.25) == (False, 1)
+    assert limiter.check("unit", "tenant", limit=1, window_seconds=60, now=1060) == (True, 0)
+
+
+def test_limiter_samples_clock_under_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    limiter = SlidingWindowLimiter()
+
+    def clock() -> float:
+        assert limiter._lock.locked()
+        return 1000.0
+
+    monkeypatch.setattr(ratelimit, "time", SimpleNamespace(monotonic=clock))
+    assert limiter.check("unit", "tenant", limit=1, window_seconds=60) == (True, 0)
 
 
 def _make_client(
