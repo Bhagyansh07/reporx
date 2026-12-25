@@ -133,7 +133,13 @@ def parse_github_url(url: str) -> tuple[str, str, str | None]:
 
 
 _NONPORTABLE_PATH = re.compile(r'^[ ]*$|[\x00-\x1f\x7f<>:"|?*]|[. ]$')
-_WINDOWS_DEVICE_NAME = re.compile(r"^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)", re.I)
+# Windows reserves COM1-COM9/LPT1-LPT9 and the ISO/IEC 8859-1 superscript
+# variants COM¹-COM³ and LPT¹-LPT³ in every directory.
+# https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+_WINDOWS_DEVICE_NAME = re.compile(
+    "^(?:con|prn|aux|nul|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])(?:\\.|$)",
+    re.I,
+)
 
 
 def _normalize_entry(name: str) -> tuple[str, ...] | None:
