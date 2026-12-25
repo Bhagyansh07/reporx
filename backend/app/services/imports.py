@@ -133,7 +133,7 @@ def parse_github_url(url: str) -> tuple[str, str, str | None]:
 
 
 _NONPORTABLE_PATH = re.compile(r'^[ ]*$|[\x00-\x1f\x7f<>:"|?*]|[. ]$')
-_WINDOWS_DEVICE_NAME = re.compile(r"^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)", re.I)
+_WINDOWS_DEVICE_NAME = re.compile(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)
 
 
 def _normalize_entry(name: str) -> tuple[str, ...] | None:

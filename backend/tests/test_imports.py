@@ -671,3 +671,30 @@ async def test_delete_project_removes_local_import_snapshot_files(
 
 async def _async_val(val):
     return val
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CON",
+        "prn.txt",
+        "AUX",
+        "nul",
+        "COM1",
+        "com9.json",
+        "LPT1",
+        "lpt9.log",
+        "src/NUL",
+    ],
+)
+def test_normalize_entry_rejects_reserved_windows_device_names(name: str) -> None:
+    with pytest.raises(ImportRejected):
+        imports_service._normalize_entry(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["com10", "lpt10", "console.txt", "com¹²³", "normal/src/file.py"],
+)
+def test_normalize_entry_accepts_non_device_names(name: str) -> None:
+    assert imports_service._normalize_entry(name) is not None

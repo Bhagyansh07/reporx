@@ -202,8 +202,9 @@ definition and must never contain a secret.
 | Backend image scan | Trivy HIGH/CRITICAL gate on the container |
 | Secret scan | Gitleaks across history |
 
-CI runs on every push and pull request; green runs on
-`phase0-stabilization` are the release signal.
+CI runs on pull requests and pushes to non-`main` branches; pushes to `main`
+trigger the container build and end-to-end smoke workflow (`cd.yml`), while
+`nightly.yml` and `warmup.yml` run on schedules.
 
 ## Deployment options
 
